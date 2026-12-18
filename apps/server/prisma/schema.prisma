@@ -36,6 +36,7 @@ model User {
   updatedAt    DateTime     @updatedAt
 
   sessions           Session[]
+  passwordResets     PasswordReset[]
   ownedRooms         Room[]       @relation("RoomOwner")
   memberships        Membership[]
   createdInvitations Invitation[] @relation("InvitationCreator")
@@ -116,5 +117,19 @@ model Invitation {
   createdBy User @relation("InvitationCreator", fields: [createdById], references: [id], onDelete: Cascade)
 
   @@index([roomId])
+  @@index([expiresAt])
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
   @@index([expiresAt])
 }

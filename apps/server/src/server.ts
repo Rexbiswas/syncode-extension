@@ -17,6 +17,15 @@ const server = app.listen(env.PORT, async () => {
   }
 });
 
+server.on('error', (err: NodeJS.ErrnoException) => {
+  logger.error('Failed to start Syncode backend server', {
+    code: err.code ?? 'SERVER_START_ERROR',
+    port: env.PORT,
+    message: err.message,
+  });
+  process.exit(1);
+});
+
 async function shutdown(signal: string): Promise<void> {
   logger.info(`Received ${signal}, shutting down Syncode server...`);
   server.close(async () => {

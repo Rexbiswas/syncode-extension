@@ -1,20 +1,38 @@
+export interface FieldValidationError {
+  field: string;
+  message: string;
+}
+
 export class AppError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
   public readonly details?: unknown;
+  public readonly errors?: FieldValidationError[];
 
-  constructor(statusCode: number, code: string, message: string, details?: unknown) {
+  constructor(
+    statusCode: number,
+    code: string,
+    message: string,
+    details?: unknown,
+    errors?: FieldValidationError[]
+  ) {
     super(message);
     this.statusCode = statusCode;
     this.code = code;
     this.details = details;
+    this.errors = errors;
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }
 
 export class BadRequestError extends AppError {
-  constructor(message: string, code = 'BAD_REQUEST', details?: unknown) {
-    super(400, code, message, details);
+  constructor(
+    message: string,
+    code = 'BAD_REQUEST',
+    details?: unknown,
+    errors?: FieldValidationError[]
+  ) {
+    super(400, code, message, details, errors);
   }
 }
 
@@ -37,8 +55,8 @@ export class NotFoundError extends AppError {
 }
 
 export class ConflictError extends AppError {
-  constructor(message: string, code = 'CONFLICT') {
-    super(409, code, message);
+  constructor(message: string, code = 'CONFLICT', errors?: FieldValidationError[]) {
+    super(409, code, message, undefined, errors);
   }
 }
 

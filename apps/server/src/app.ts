@@ -9,6 +9,7 @@ import { requestLogger } from './middleware/requestLogger.js';
 import { authRouter } from './routes/auth.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { invitationRouter } from './routes/invitation.routes.js';
+import { resetPageRouter } from './routes/resetPage.routes.js';
 import { roomRouter } from './routes/room.routes.js';
 import { userRouter } from './routes/user.routes.js';
 
@@ -35,6 +36,7 @@ export function createApp() {
   app.use('/api', apiRateLimiter);
 
   app.use('/health', healthRouter);
+  app.use('/', resetPageRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/users', userRouter);
   app.use('/api/rooms', roomRouter);

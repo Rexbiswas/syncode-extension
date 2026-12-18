@@ -3,7 +3,12 @@ import { env } from '../config/env.js';
 import { requireAuth, SESSION_COOKIE_NAME } from '../middleware/auth.js';
 import { authRateLimiter } from '../middleware/rateLimiter.js';
 import { validateBody } from '../middleware/validate.js';
-import { loginSchema, registerSchema } from '../schemas/auth.schema.js';
+import {
+  forgotPasswordSchema,
+  loginSchema,
+  registerSchema,
+  resetPasswordSchema,
+} from '../schemas/auth.schema.js';
 import { AuthService } from '../services/auth.service.js';
 
 export const authRouter = Router();
@@ -61,3 +66,23 @@ authRouter.get('/me', requireAuth, (req, res) => {
     user: AuthService.getMe(req.user!),
   });
 });
+
+authRouter.post(
+  '/forgot-password',
+  authRateLimiter,
+  validateBody(forgotPasswordSchema),
+  async (req, res) => {
+    const result = await AuthService.requestPasswordReset(req.body.email);
+    res.status(200).json(result);
+  }
+);
+
+authRouter.post(
+  '/reset-password',
+  authRateLimiter,
+  validateBody(resetPasswordSchema),
+  async (req, res) => {
+    const result = await AuthService.resetPassword(req.body.token, req.body.password);
+    res.status(200).json(result);
+  }
+);

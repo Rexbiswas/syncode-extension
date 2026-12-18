@@ -214,6 +214,19 @@ export class RoomStateService implements vscode.Disposable {
 		}
 	}
 
+	public async requestPasswordReset(email: string): Promise<string> {
+		this.lastError = undefined;
+		try {
+			const message = await this.authService.requestPasswordReset(email);
+			this.backendReachable = true;
+			this.emitSnapshot();
+			return message;
+		} catch (err) {
+			this.handleApiError(err, 'auth');
+			throw err;
+		}
+	}
+
 	public async logout(): Promise<void> {
 		this.lastError = undefined;
 		await this.authService.logout();

@@ -549,5 +549,41 @@ html, body {
 	border-color: rgba(239, 68, 68, 0.35);
 	color: #FCA5A5;
 }
+
+.sc-field-error {
+	font-size: 11px;
+	color: #FCA5A5;
+	margin-top: 2px;
+}
+
+.sc-input-error {
+	border-color: var(--sc-error);
+}
+
+.sc-success-banner {
+	padding: 8px 10px;
+	border-radius: 6px;
+	background-color: rgba(34, 197, 94, 0.14);
+	border: 1px solid rgba(34, 197, 94, 0.45);
+	color: #86EFAC;
+	font-size: 12px;
+}
+
+.sc-link-accent {
+	background: none;
+	border: none;
+	color: #C4B5FD;
+	font-size: 11px;
+	font-family: inherit;
+	cursor: pointer;
+	padding: 2px 0;
+	text-align: left;
+	align-self: flex-start;
+}
+
+.sc-link-accent:hover {
+	text-decoration: underline;
+	color: #DDD6FE;
+}
 `;
 }

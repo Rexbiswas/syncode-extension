@@ -10,6 +10,11 @@ export function getWebviewScript(): string {
 		submitting: false,
 		authTab: 'login',
 		error: null,
+		fieldErrors: {},
+		successMessage: null,
+		registerDraft: { username: '', email: '', displayName: '' },
+		loginDraft: { identifier: '' },
+		forgotEmail: '',
 		snapshot: null
 	};
 
@@ -98,7 +103,7 @@ export function getWebviewScript(): string {
 		return banner;
 	}
 
-	function createInputField(id, labelText, type, placeholder) {
+	function createInputField(id, labelText, type, placeholder, fieldName, initialValue) {
 		const wrap = el('div', 'sc-field');
 		const label = el('label', 'sc-label', labelText);
 		label.setAttribute('for', id);
@@ -108,9 +113,51 @@ export function getWebviewScript(): string {
 		input.className = 'sc-input';
 		input.placeholder = placeholder;
 		input.required = true;
+		if (initialValue) {
+			input.value = initialValue;
+		}
+		const fieldError = fieldName ? currentState.fieldErrors[fieldName] : undefined;
+		if (fieldError) {
+			input.className += ' sc-input-error';
+		}
 		wrap.appendChild(label);
 		wrap.appendChild(input);
+		if (fieldError) {
+			wrap.appendChild(el('div', 'sc-field-error', fieldError));
+		}
 		return { wrap: wrap, input: input };
+	}
+
+	function validateRegisterClient(data) {
+		const errors = {};
+		const username = data.username.trim();
+		const email = data.email.trim();
+		const displayName = data.displayName.trim();
+		const password = data.password;
+
+		if (username.length < 3 || username.length > 32) {
+			errors.username = 'Username must be between 3 and 32 characters.';
+		} else if (!/^[a-zA-Z0-9_-]+$/.test(username)) {
+			errors.username = 'Username may only contain letters, numbers, underscores, and hyphens.';
+		}
+
+		if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+			errors.email = 'Please provide a valid email address.';
+		}
+
+		if (!displayName) {
+			errors.displayName = 'Display name is required.';
+		} else if (displayName.length > 60) {
+			errors.displayName = 'Display name must be 60 characters or fewer.';
+		}
+
+		if (password.length < 8) {
+			errors.password = 'Password must be at least 8 characters long.';
+		} else if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
+			errors.password = 'Password must include uppercase, lowercase, and a number.';
+		}
+
+		return errors;
 	}
 
 	function renderConnectionBanner(snapshot) {
@@ -176,8 +223,87 @@ export function getWebviewScript(): string {
 
 	function renderAuthView() {
 		const fragment = document.createDocumentFragment();
-
 		const card = el('section', 'sc-card');
+
+		if (currentState.authTab === 'forgot') {
+			const headerRow = el('div', 'sc-brand');
+			if (logoUri) {
+				const img = document.createElement('img');
+				img.src = logoUri;
+				img.alt = 'Syncode Logo';
+				img.className = 'sc-logo';
+				headerRow.appendChild(img);
+			}
+			headerRow.appendChild(el('h2', 'sc-welcome-title', 'Forgot your password?'));
+			card.appendChild(headerRow);
+
+			card.appendChild(
+				el(
+					'p',
+					'sc-welcome-desc',
+					"Enter your registered email address and we'll send you a password reset link."
+				)
+			);
+
+			if (currentState.successMessage) {
+				card.appendChild(el('div', 'sc-success-banner', currentState.successMessage));
+			}
+
+			const form = el('form', 'sc-form');
+			const emailField = createInputField(
+				'sc-forgot-email',
+				'Email Address',
+				'email',
+				'user@example.com',
+				'email',
+				currentState.forgotEmail
+			);
+			form.appendChild(emailField.wrap);
+
+			const submit = el(
+				'button',
+				'sc-btn sc-btn-primary',
+				currentState.submitting ? 'Sending Reset Link...' : 'Send Reset Link'
+			);
+			submit.type = 'submit';
+			submit.disabled = currentState.submitting;
+			form.appendChild(submit);
+
+			form.addEventListener('submit', function (e) {
+				e.preventDefault();
+				const emailVal = emailField.input.value.trim();
+				currentState.forgotEmail = emailVal;
+				if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(emailVal)) {
+					currentState.fieldErrors = { email: 'Please enter a valid email address.' };
+					currentState.error = 'Please fix the highlighted field.';
+					render();
+					return;
+				}
+				currentState.submitting = true;
+				currentState.error = null;
+				currentState.fieldErrors = {};
+				currentState.successMessage = null;
+				render();
+				post('forgotPassword', { email: emailVal });
+			});
+
+			card.appendChild(form);
+
+			const backLink = el('button', 'sc-link-accent', 'Back to Login');
+			backLink.type = 'button';
+			backLink.addEventListener('click', function () {
+				currentState.authTab = 'login';
+				currentState.error = null;
+				currentState.fieldErrors = {};
+				currentState.successMessage = null;
+				render();
+			});
+			card.appendChild(backLink);
+
+			fragment.appendChild(card);
+			return fragment;
+		}
+
 		const tabs = el('div', 'sc-tabs');
 
 		const loginTab = el('button', currentState.authTab === 'login' ? 'sc-tab sc-tab-active' : 'sc-tab', 'Sign In');
@@ -185,6 +311,8 @@ export function getWebviewScript(): string {
 		loginTab.addEventListener('click', function () {
 			currentState.authTab = 'login';
 			currentState.error = null;
+			currentState.fieldErrors = {};
+			currentState.successMessage = null;
 			render();
 		});
 
@@ -193,6 +321,8 @@ export function getWebviewScript(): string {
 		regTab.addEventListener('click', function () {
 			currentState.authTab = 'register';
 			currentState.error = null;
+			currentState.fieldErrors = {};
+			currentState.successMessage = null;
 			render();
 		});
 
@@ -202,10 +332,36 @@ export function getWebviewScript(): string {
 
 		const form = el('form', 'sc-form');
 		if (currentState.authTab === 'login') {
-			const identifier = createInputField('sc-login-id', 'Username or Email', 'text', 'alex_dev or alex@example.com');
-			const password = createInputField('sc-login-pw', 'Password', 'password', 'Enter your password');
+			const identifier = createInputField(
+				'sc-login-id',
+				'Username or Email',
+				'text',
+				'alex_dev or alex@example.com',
+				'identifier',
+				currentState.loginDraft.identifier
+			);
+			const password = createInputField(
+				'sc-login-pw',
+				'Password',
+				'password',
+				'Enter your password',
+				'password',
+				''
+			);
 			form.appendChild(identifier.wrap);
 			form.appendChild(password.wrap);
+
+			const forgotBtn = el('button', 'sc-link-accent', 'Forgot password?');
+			forgotBtn.type = 'button';
+			forgotBtn.addEventListener('click', function () {
+				currentState.loginDraft.identifier = identifier.input.value;
+				currentState.authTab = 'forgot';
+				currentState.error = null;
+				currentState.fieldErrors = {};
+				currentState.successMessage = null;
+				render();
+			});
+			form.appendChild(forgotBtn);
 
 			const submit = el('button', 'sc-btn sc-btn-primary', currentState.submitting ? 'Signing In...' : 'Sign In');
 			submit.type = 'submit';
@@ -214,8 +370,10 @@ export function getWebviewScript(): string {
 
 			form.addEventListener('submit', function (e) {
 				e.preventDefault();
+				currentState.loginDraft.identifier = identifier.input.value;
 				currentState.submitting = true;
 				currentState.error = null;
+				currentState.fieldErrors = {};
 				render();
 				post('login', {
 					identifier: identifier.input.value,
@@ -223,10 +381,38 @@ export function getWebviewScript(): string {
 				});
 			});
 		} else {
-			const username = createInputField('sc-reg-user', 'Username', 'text', 'alex_dev');
-			const email = createInputField('sc-reg-email', 'Email', 'email', 'alex@example.com');
-			const displayName = createInputField('sc-reg-name', 'Display Name', 'text', 'Alex Rivera');
-			const password = createInputField('sc-reg-pw', 'Password (8+ chars, Aa1)', 'password', 'Create a strong password');
+			const username = createInputField(
+				'sc-reg-user',
+				'Username (3-32 chars: letters, numbers, _, -)',
+				'text',
+				'alex_dev',
+				'username',
+				currentState.registerDraft.username
+			);
+			const email = createInputField(
+				'sc-reg-email',
+				'Email',
+				'email',
+				'alex@example.com',
+				'email',
+				currentState.registerDraft.email
+			);
+			const displayName = createInputField(
+				'sc-reg-name',
+				'Display Name',
+				'text',
+				'Alex Rivera',
+				'displayName',
+				currentState.registerDraft.displayName
+			);
+			const password = createInputField(
+				'sc-reg-pw',
+				'Password (8+ chars, upper, lower, number)',
+				'password',
+				'Create a strong password',
+				'password',
+				''
+			);
 			form.appendChild(username.wrap);
 			form.appendChild(email.wrap);
 			form.appendChild(displayName.wrap);
@@ -239,15 +425,31 @@ export function getWebviewScript(): string {
 
 			form.addEventListener('submit', function (e) {
 				e.preventDefault();
+				const payload = {
+					username: username.input.value.trim(),
+					email: email.input.value.trim(),
+					displayName: displayName.input.value.trim(),
+					password: password.input.value
+				};
+				currentState.registerDraft = {
+					username: payload.username,
+					email: payload.email,
+					displayName: payload.displayName
+				};
+
+				const clientErrors = validateRegisterClient(payload);
+				if (Object.keys(clientErrors).length > 0) {
+					currentState.fieldErrors = clientErrors;
+					currentState.error = 'Please fix the highlighted registration fields.';
+					render();
+					return;
+				}
+
 				currentState.submitting = true;
 				currentState.error = null;
+				currentState.fieldErrors = {};
 				render();
-				post('register', {
-					username: username.input.value,
-					email: email.input.value,
-					displayName: displayName.input.value,
-					password: password.input.value
-				});
+				post('register', payload);
 			});
 		}
 
@@ -481,10 +683,31 @@ export function getWebviewScript(): string {
 			currentState.submitting = false;
 			currentState.snapshot = message.payload;
 			render();
+		} else if (message.type === 'forgotPasswordSuccess') {
+			currentState.loading = false;
+			currentState.submitting = false;
+			currentState.error = null;
+			currentState.fieldErrors = {};
+			currentState.successMessage = typeof message.payload === 'string' ? message.payload : 'Reset instructions sent.';
+			render();
 		} else if (message.type === 'error') {
 			currentState.loading = false;
 			currentState.submitting = false;
-			currentState.error = typeof message.payload === 'string' ? message.payload : 'An unexpected UI error occurred.';
+			if (message.payload && typeof message.payload === 'object') {
+				currentState.error = typeof message.payload.message === 'string' ? message.payload.message : 'An unexpected UI error occurred.';
+				const mapped = {};
+				if (Array.isArray(message.payload.fieldErrors)) {
+					message.payload.fieldErrors.forEach(function (fe) {
+						if (fe && fe.field && fe.message && !mapped[fe.field]) {
+							mapped[fe.field] = fe.message;
+						}
+					});
+				}
+				currentState.fieldErrors = mapped;
+			} else {
+				currentState.error = typeof message.payload === 'string' ? message.payload : 'An unexpected UI error occurred.';
+				currentState.fieldErrors = {};
+			}
 			render();
 		}
 	});

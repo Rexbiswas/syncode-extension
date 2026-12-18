@@ -71,6 +71,17 @@ export class AuthService implements vscode.Disposable {
 		return res.user;
 	}
 
+	public async requestPasswordReset(email: string): Promise<string> {
+		const res = await this.apiClient.request<{ message: string }>(
+			'POST',
+			'/api/auth/forgot-password',
+			{ email: email.trim().toLowerCase() },
+			{ skipAuth: true }
+		);
+		this.logger.info('Requested password reset instructions.');
+		return res.message;
+	}
+
 	public async logout(): Promise<void> {
 		try {
 			const token = await this.sessionStorage.getToken();

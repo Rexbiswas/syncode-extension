@@ -1,5 +1,6 @@
 import * as os from 'os';
 import * as vscode from 'vscode';
+import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl } from '../config/apiConfig';
 
 export type RoomVisibility = 'PUBLIC' | 'PRIVATE' | 'INVITE_ONLY';
 
@@ -34,10 +35,10 @@ export class SettingsService implements vscode.Disposable {
 		const config = vscode.workspace.getConfiguration(SettingsService.section);
 		const configuredName = config.get<string>('displayName', '').trim();
 		const rawVisibility = config.get<string>('defaultRoomVisibility', 'INVITE_ONLY');
-		const rawUrl = config.get<string>('apiBaseUrl', 'http://localhost:4000').trim();
+		const rawUrl = config.get<string>('apiBaseUrl', DEFAULT_API_BASE_URL);
 
 		return {
-			apiBaseUrl: rawUrl.replace(/\/+$/, '') || 'http://localhost:4000',
+			apiBaseUrl: normalizeApiBaseUrl(rawUrl),
 			displayName: configuredName || this.getFallbackUsername(),
 			defaultRoomVisibility: this.normalizeVisibility(rawVisibility),
 			confirmOnLeave: config.get<boolean>('confirmOnLeave', true),

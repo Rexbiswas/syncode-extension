@@ -11,6 +11,19 @@ const envSchema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((val) => val === 'true'),
+  APP_PUBLIC_URL: z.string().url().default('http://localhost:4000'),
+  PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(15).max(30).default(20),
+  EMAIL_PROVIDER: z.enum(['console', 'smtp', 'resend']).default('console'),
+  EMAIL_FROM: z.string().min(1).default('Syncode <no-reply@syncode.local>'),
+  RESEND_API_KEY: z.string().optional(),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  SMTP_SECURE: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((val) => val === 'true'),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -21,6 +34,7 @@ if (!parsed.success) {
 
 export const env = {
   ...parsed.data,
+  appPublicUrl: parsed.data.APP_PUBLIC_URL.replace(/\/+$/, ''),
   corsOrigins: parsed.data.CORS_ORIGINS.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),

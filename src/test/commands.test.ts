@@ -58,6 +58,10 @@ suite('Validators and Commands Test Suite', () => {
 			parseWebviewMessage({ type: 'copyRoomCode', payload: { roomCode: 'SYNC-1234-5678' } }),
 			{ type: 'copyRoomCode', payload: { roomCode: 'SYNC-1234-5678' } }
 		);
+		assert.deepStrictEqual(
+			parseWebviewMessage({ type: 'forgotPassword', payload: { email: 'user@example.com' } }),
+			{ type: 'forgotPassword', payload: { email: 'user@example.com' } }
+		);
 		assert.strictEqual(parseWebviewMessage(null), undefined);
 		assert.strictEqual(parseWebviewMessage({ type: 'unknownAction' }), undefined);
 		assert.strictEqual(

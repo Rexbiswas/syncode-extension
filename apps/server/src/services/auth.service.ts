@@ -3,7 +3,8 @@ import { prisma } from '../config/prisma.js';
 import { AuthenticatedUser } from '../middleware/auth.js';
 import { LoginInput, RegisterInput } from '../schemas/auth.schema.js';
 import { generateOpaqueToken, hashPassword, hashToken, verifyPassword } from '../utils/crypto.js';
-import { ConflictError, UnauthorizedError } from '../utils/errors.js';
+import { BadRequestError, ConflictError, UnauthorizedError } from '../utils/errors.js';
+import { EmailService } from './email.service.js';
 
 export interface PublicUserDto {
   id: string;
@@ -52,9 +53,13 @@ export class AuthService {
 
     if (existing) {
       if (existing.username === input.username) {
-        throw new ConflictError('Username is already taken.', 'USERNAME_TAKEN');
+        throw new ConflictError('Username is already taken.', 'USERNAME_TAKEN', [
+          { field: 'username', message: 'Username is already taken.' },
+        ]);
       }
-      throw new ConflictError('An account with this email already exists.', 'EMAIL_TAKEN');
+      throw new ConflictError('An account with this email already exists.', 'EMAIL_TAKEN', [
+        { field: 'email', message: 'An account with this email already exists.' },
+      ]);
     }
 
     const passwordHash = await hashPassword(input.password);
@@ -155,5 +160,110 @@ export class AuthService {
 
   public static getMe(user: AuthenticatedUser): PublicUserDto {
     return toPublicUser(user);
+  }
+
+  public static async requestPasswordReset(rawEmail: string): Promise<{ message: string }> {
+    const genericResponse = {
+      message: 'If an account exists for this email, password reset instructions have been sent.',
+    };
+
+    const email = rawEmail.trim().toLowerCase();
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, email: true, isActive: true },
+    });
+
+    if (!user || !user.isActive) {
+      return genericResponse;
+    }
+
+    const rawToken = generateOpaqueToken(32);
+    const tokenHash = hashToken(rawToken);
+    const expiresInMinutes = env.PASSWORD_RESET_TTL_MINUTES;
+    const expiresAt = new Date(Date.now() + expiresInMinutes * 60 * 1000);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.passwordReset.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+
+      await tx.passwordReset.create({
+        data: {
+          userId: user.id,
+          tokenHash,
+          expiresAt,
+        },
+      });
+    });
+
+    const resetUrl = `${env.appPublicUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+    await EmailService.sendPasswordResetEmail(user.email, resetUrl, expiresInMinutes);
+
+    return genericResponse;
+  }
+
+  public static async verifyResetToken(rawToken: string): Promise<boolean> {
+    const token = rawToken.trim();
+    if (!token) {
+      return false;
+    }
+    const tokenHash = hashToken(token);
+    const record = await prisma.passwordReset.findUnique({
+      where: { tokenHash },
+      include: { user: { select: { isActive: true } } },
+    });
+
+    if (!record || record.usedAt !== null || record.expiresAt <= new Date() || !record.user.isActive) {
+      return false;
+    }
+
+    return true;
+  }
+
+  public static async resetPassword(
+    rawToken: string,
+    newPassword: string
+  ): Promise<{ reset: boolean; message: string }> {
+    const tokenHash = hashToken(rawToken.trim());
+    const record = await prisma.passwordReset.findUnique({
+      where: { tokenHash },
+      include: { user: { select: { id: true, isActive: true } } },
+    });
+
+    if (!record || record.usedAt !== null || record.expiresAt <= new Date()) {
+      throw new BadRequestError(
+        'This password reset link is invalid or has expired.',
+        'INVALID_RESET_TOKEN'
+      );
+    }
+
+    if (!record.user.isActive) {
+      throw new UnauthorizedError('Account is disabled.', 'ACCOUNT_DISABLED');
+    }
+
+    const passwordHash = await hashPassword(newPassword);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: record.user.id },
+        data: { passwordHash },
+      });
+
+      await tx.passwordReset.update({
+        where: { id: record.id },
+        data: { usedAt: new Date() },
+      });
+
+      await tx.session.updateMany({
+        where: { userId: record.user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    });
+
+    return {
+      reset: true,
+      message: 'Password has been reset successfully. Please sign in with your new password.',
+    };
   }
 }

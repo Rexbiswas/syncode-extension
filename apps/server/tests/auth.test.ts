@@ -48,16 +48,54 @@ describe('Authentication & User Profile API', () => {
     expect(dupEmail.res.status).toBe(409);
   });
 
-  it('rejects weak passwords during registration', async () => {
-    const res = await request(app).post('/api/auth/register').send({
+  it('returns field-level validation errors for invalid email, empty/short username, weak password, and missing displayName', async () => {
+    const invalidEmail = await request(app).post('/api/auth/register').send({
+      username: 'valid_user',
+      email: 'bad-email',
+      password: 'StrongPassword123',
+      displayName: 'Valid Name',
+    });
+    expect(invalidEmail.status).toBe(400);
+    expect(invalidEmail.body.success).toBe(false);
+    expect(invalidEmail.body.errors.some((e: { field: string }) => e.field === 'email')).toBe(true);
+
+    const emptyUsername = await request(app).post('/api/auth/register').send({
+      username: '',
+      email: 'valid@example.com',
+      password: 'StrongPassword123',
+      displayName: 'Valid Name',
+    });
+    expect(emptyUsername.status).toBe(400);
+    expect(emptyUsername.body.errors.some((e: { field: string }) => e.field === 'username')).toBe(true);
+
+    const shortUsername = await request(app).post('/api/auth/register').send({
+      username: 'ab',
+      email: 'valid@example.com',
+      password: 'StrongPassword123',
+      displayName: 'Valid Name',
+    });
+    expect(shortUsername.status).toBe(400);
+    expect(shortUsername.body.errors.some((e: { field: string }) => e.field === 'username')).toBe(true);
+
+    const missingDisplay = await request(app).post('/api/auth/register').send({
+      username: 'valid_user2',
+      email: 'valid2@example.com',
+      password: 'StrongPassword123',
+      displayName: '   ',
+    });
+    expect(missingDisplay.status).toBe(400);
+    expect(missingDisplay.body.errors.some((e: { field: string }) => e.field === 'displayName')).toBe(true);
+
+    const weakPass = await request(app).post('/api/auth/register').send({
       username: 'weakpass',
       email: 'weak@example.com',
       password: 'abc',
       displayName: 'Weak Pass',
     });
 
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(weakPass.status).toBe(400);
+    expect(weakPass.body.error.code).toBe('VALIDATION_ERROR');
+    expect(weakPass.body.errors.some((e: { field: string }) => e.field === 'password')).toBe(true);
   });
 
   it('logs in with username or email and returns generic error on invalid credentials', async () => {

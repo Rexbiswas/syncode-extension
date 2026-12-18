@@ -1,7 +1,7 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { RoomRole } from '../models/room';
-import { ApiError } from '../services/apiClient';
+import { ApiError, FieldValidationError } from '../services/apiClient';
 import { RoomStateService } from '../services/roomStateService';
 import { buildWebviewHtml } from '../ui/webview/html';
 import { SyncodeLogger } from '../utils/logger';
@@ -13,6 +13,7 @@ export type WebviewMessage =
 			type: 'register';
 			payload: { username: string; email: string; displayName: string; password: string };
 	  }
+	| { type: 'forgotPassword'; payload: { email: string } }
 	| { type: 'logout' }
 	| { type: 'createRoom' }
 	| { type: 'joinRoom' }
@@ -100,6 +101,17 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
 					displayName: p.displayName.trim(),
 					password: p.password,
 				},
+			};
+		}
+
+		case 'forgotPassword': {
+			const p = candidate.payload as Record<string, unknown> | undefined;
+			if (!p || typeof p.email !== 'string' || p.email.trim().length === 0) {
+				return undefined;
+			}
+			return {
+				type: 'forgotPassword',
+				payload: { email: p.email.trim() },
 			};
 		}
 
@@ -237,6 +249,16 @@ export class SyncodeViewProvider implements vscode.WebviewViewProvider, vscode.D
 				case 'register':
 					await this.roomStateService.register(message.payload);
 					break;
+				case 'forgotPassword': {
+					const resetMsg = await this.roomStateService.requestPasswordReset(
+						message.payload.email
+					);
+					await this.webviewView?.webview.postMessage({
+						type: 'forgotPasswordSuccess',
+						payload: resetMsg,
+					});
+					break;
+				}
 				case 'logout':
 					await vscode.commands.executeCommand('syncode.logout');
 					break;
@@ -298,18 +320,25 @@ export class SyncodeViewProvider implements vscode.WebviewViewProvider, vscode.D
 				err instanceof ApiError || err instanceof Error
 					? err.message
 					: 'Could not complete that action.';
-			await this.postError(msg);
+			const fieldErrors = err instanceof ApiError ? err.fieldErrors : [];
+			await this.postError(msg, fieldErrors);
 		}
 	}
 
-	private async postError(errorText: string): Promise<void> {
+	private async postError(
+		errorText: string,
+		fieldErrors: FieldValidationError[] = []
+	): Promise<void> {
 		if (!this.webviewView) {
 			return;
 		}
 		try {
 			await this.webviewView.webview.postMessage({
 				type: 'error',
-				payload: errorText,
+				payload: {
+					message: errorText,
+					fieldErrors,
+				},
 			});
 		} catch (err) {
 			this.logger.error('Failed to post error message to webview', err);

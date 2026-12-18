@@ -21,9 +21,13 @@ export function errorHandler(
 ): void {
   if (err instanceof AppError) {
     res.status(err.statusCode).json({
+      success: false,
+      message: err.message,
+      ...(err.errors !== undefined ? { errors: err.errors } : {}),
       error: {
         code: err.code,
         message: err.message,
+        ...(err.errors !== undefined ? { errors: err.errors } : {}),
         ...(err.details !== undefined ? { details: err.details } : {}),
       },
     });
