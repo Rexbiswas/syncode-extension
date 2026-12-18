@@ -7,6 +7,8 @@ export function getWebviewScript(): string {
 
 	let currentState = {
 		loading: true,
+		submitting: false,
+		authTab: 'login',
 		error: null,
 		snapshot: null
 	};
@@ -22,14 +24,21 @@ export function getWebviewScript(): string {
 		return node;
 	}
 
+	function initialsFrom(name) {
+		const parts = String(name || '').trim().split(/\\s+/).filter(Boolean);
+		if (parts.length === 0) { return 'U'; }
+		if (parts.length === 1) { return parts[0].slice(0, 2).toUpperCase(); }
+		return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+	}
+
 	function post(type, payload) {
 		vscode.postMessage(payload ? { type: type, payload: payload } : { type: type });
 	}
 
-	function renderHeader() {
+	function renderHeader(snapshot) {
 		const header = el('header', 'sc-header');
-
 		const brand = el('div', 'sc-brand');
+
 		if (logoUri) {
 			const img = document.createElement('img');
 			img.src = logoUri;
@@ -40,49 +49,173 @@ export function getWebviewScript(): string {
 
 		const titles = el('div', 'sc-title-group');
 		titles.appendChild(el('h1', 'sc-title', 'Syncode'));
-		titles.appendChild(el('span', 'sc-subtitle', 'Phase 1 • Local Preview'));
+		const sub = snapshot && snapshot.user ? '@' + snapshot.user.username : 'Collaborative Coding';
+		titles.appendChild(el('span', 'sc-subtitle', sub));
 		brand.appendChild(titles);
 
+		const rightActions = el('div', 'sc-actions-row');
 		const settingsBtn = el('button', 'sc-icon-btn', 'Settings');
 		settingsBtn.type = 'button';
 		settingsBtn.setAttribute('aria-label', 'Open Syncode Settings');
 		settingsBtn.addEventListener('click', function () {
 			post('openSettings');
 		});
+		rightActions.appendChild(settingsBtn);
+
+		if (snapshot && snapshot.user) {
+			const logoutBtn = el('button', 'sc-icon-btn', 'Sign Out');
+			logoutBtn.type = 'button';
+			logoutBtn.setAttribute('aria-label', 'Sign Out');
+			logoutBtn.addEventListener('click', function () {
+				post('logout');
+			});
+			rightActions.appendChild(logoutBtn);
+		}
 
 		header.appendChild(brand);
-		header.appendChild(settingsBtn);
+		header.appendChild(rightActions);
 		return header;
 	}
 
 	function renderErrorBanner() {
-		if (!currentState.error) {
+		const msg = currentState.error || (currentState.snapshot && currentState.snapshot.lastError);
+		if (!msg) {
 			return null;
 		}
 		const banner = el('div', 'sc-error-banner');
 		banner.setAttribute('role', 'alert');
-		banner.appendChild(el('span', '', currentState.error));
+		banner.appendChild(el('span', '', msg));
 		const dismiss = el('button', 'sc-link-btn', 'Dismiss');
 		dismiss.type = 'button';
 		dismiss.addEventListener('click', function () {
 			currentState.error = null;
+			if (currentState.snapshot) {
+				currentState.snapshot.lastError = undefined;
+			}
 			render();
 		});
 		banner.appendChild(dismiss);
 		return banner;
 	}
 
+	function createInputField(id, labelText, type, placeholder) {
+		const wrap = el('div', 'sc-field');
+		const label = el('label', 'sc-label', labelText);
+		label.setAttribute('for', id);
+		const input = document.createElement('input');
+		input.id = id;
+		input.type = type;
+		input.className = 'sc-input';
+		input.placeholder = placeholder;
+		input.required = true;
+		wrap.appendChild(label);
+		wrap.appendChild(input);
+		return { wrap: wrap, input: input };
+	}
+
+	function renderAuthView(snapshot) {
+		const fragment = document.createDocumentFragment();
+
+		const serverBanner = el(
+			'div',
+			snapshot.backendReachable
+				? 'sc-status-banner sc-status-banner-connected'
+				: 'sc-status-banner sc-status-banner-offline'
+		);
+		const left = el('div', 'sc-brand');
+		left.appendChild(el('span', snapshot.backendReachable ? 'sc-status-dot sc-dot-online' : 'sc-status-dot sc-dot-offline'));
+		left.appendChild(
+			el('span', '', snapshot.backendReachable ? 'Server: ' + snapshot.apiBaseUrl : 'Server Offline: ' + snapshot.apiBaseUrl)
+		);
+		serverBanner.appendChild(left);
+		fragment.appendChild(serverBanner);
+
+		const card = el('section', 'sc-card');
+		const tabs = el('div', 'sc-tabs');
+
+		const loginTab = el('button', currentState.authTab === 'login' ? 'sc-tab sc-tab-active' : 'sc-tab', 'Sign In');
+		loginTab.type = 'button';
+		loginTab.addEventListener('click', function () {
+			currentState.authTab = 'login';
+			currentState.error = null;
+			render();
+		});
+
+		const regTab = el('button', currentState.authTab === 'register' ? 'sc-tab sc-tab-active' : 'sc-tab', 'Register');
+		regTab.type = 'button';
+		regTab.addEventListener('click', function () {
+			currentState.authTab = 'register';
+			currentState.error = null;
+			render();
+		});
+
+		tabs.appendChild(loginTab);
+		tabs.appendChild(regTab);
+		card.appendChild(tabs);
+
+		const form = el('form', 'sc-form');
+		if (currentState.authTab === 'login') {
+			const identifier = createInputField('sc-login-id', 'Username or Email', 'text', 'alex_dev or alex@example.com');
+			const password = createInputField('sc-login-pw', 'Password', 'password', 'Enter your password');
+			form.appendChild(identifier.wrap);
+			form.appendChild(password.wrap);
+
+			const submit = el('button', 'sc-btn sc-btn-primary', currentState.submitting ? 'Signing In...' : 'Sign In');
+			submit.type = 'submit';
+			submit.disabled = currentState.submitting;
+			form.appendChild(submit);
+
+			form.addEventListener('submit', function (e) {
+				e.preventDefault();
+				currentState.submitting = true;
+				currentState.error = null;
+				render();
+				post('login', {
+					identifier: identifier.input.value,
+					password: password.input.value
+				});
+			});
+		} else {
+			const username = createInputField('sc-reg-user', 'Username', 'text', 'alex_dev');
+			const email = createInputField('sc-reg-email', 'Email', 'email', 'alex@example.com');
+			const displayName = createInputField('sc-reg-name', 'Display Name', 'text', 'Alex Rivera');
+			const password = createInputField('sc-reg-pw', 'Password (8+ chars, Aa1)', 'password', 'Create a strong password');
+			form.appendChild(username.wrap);
+			form.appendChild(email.wrap);
+			form.appendChild(displayName.wrap);
+			form.appendChild(password.wrap);
+
+			const submit = el('button', 'sc-btn sc-btn-primary', currentState.submitting ? 'Creating Account...' : 'Create Account');
+			submit.type = 'submit';
+			submit.disabled = currentState.submitting;
+			form.appendChild(submit);
+
+			form.addEventListener('submit', function (e) {
+				e.preventDefault();
+				currentState.submitting = true;
+				currentState.error = null;
+				render();
+				post('register', {
+					username: username.input.value,
+					email: email.input.value,
+					displayName: displayName.input.value,
+					password: password.input.value
+				});
+			});
+		}
+
+		card.appendChild(form);
+		fragment.appendChild(card);
+		return fragment;
+	}
+
 	function renderHome(snapshot) {
 		const fragment = document.createDocumentFragment();
 
 		const welcomeCard = el('section', 'sc-card');
-		welcomeCard.appendChild(el('h2', 'sc-welcome-title', 'Welcome, ' + snapshot.localDisplayName));
+		welcomeCard.appendChild(el('h2', 'sc-welcome-title', 'Welcome, ' + snapshot.user.displayName));
 		welcomeCard.appendChild(
-			el(
-				'p',
-				'sc-welcome-desc',
-				'Real-time collaborative coding for VS Code. Start a local preview room or test the join flow before Phase 2 backend sync.'
-			)
+			el('p', 'sc-welcome-desc', 'Signed in as @' + snapshot.user.username + '. Create a room or join with a code or invitation.')
 		);
 
 		const actions = el('div', 'sc-actions');
@@ -92,7 +225,7 @@ export function getWebviewScript(): string {
 			post('createRoom');
 		});
 
-		const joinBtn = el('button', 'sc-btn sc-btn-secondary', 'Join Room');
+		const joinBtn = el('button', 'sc-btn sc-btn-secondary', 'Join Room / Accept Invite');
 		joinBtn.type = 'button';
 		joinBtn.addEventListener('click', function () {
 			post('joinRoom');
@@ -103,71 +236,70 @@ export function getWebviewScript(): string {
 		welcomeCard.appendChild(actions);
 		fragment.appendChild(welcomeCard);
 
-		const recentCard = el('section', 'sc-card');
+		const roomsCard = el('section', 'sc-card');
 		const sectionHeader = el('div', 'sc-section-header');
-		sectionHeader.appendChild(el('h3', 'sc-section-title', 'Recent Rooms'));
+		sectionHeader.appendChild(el('h3', 'sc-section-title', 'Your Rooms'));
 
-		if (snapshot.recentRooms && snapshot.recentRooms.length > 0) {
-			const clearBtn = el('button', 'sc-link-btn', 'Clear');
-			clearBtn.type = 'button';
-			clearBtn.setAttribute('aria-label', 'Clear recent rooms');
-			clearBtn.addEventListener('click', function () {
-				post('clearRecentRooms');
-			});
-			sectionHeader.appendChild(clearBtn);
-		}
-		recentCard.appendChild(sectionHeader);
+		const refreshBtn = el('button', 'sc-link-btn', 'Refresh');
+		refreshBtn.type = 'button';
+		refreshBtn.addEventListener('click', function () {
+			post('refreshRooms');
+		});
+		sectionHeader.appendChild(refreshBtn);
+		roomsCard.appendChild(sectionHeader);
 
-		if (!snapshot.recentRooms || snapshot.recentRooms.length === 0) {
-			recentCard.appendChild(
-				el('div', 'sc-empty', 'No recent preview rooms yet. Create or join a room to get started.')
+		if (!snapshot.myRooms || snapshot.myRooms.length === 0) {
+			roomsCard.appendChild(
+				el('div', 'sc-empty', 'You have not created or joined any rooms yet.')
 			);
 		} else {
 			const list = el('div', 'sc-list');
-			snapshot.recentRooms.forEach(function (room) {
+			snapshot.myRooms.forEach(function (room) {
 				const item = el('button', 'sc-recent-item');
 				item.type = 'button';
-				item.setAttribute('aria-label', 'Reopen preview room ' + room.name);
 				item.addEventListener('click', function () {
-					post('joinRecentRoom', { roomId: room.id });
+					post('openRoom', { roomId: room.id });
 				});
 
 				const info = el('div', 'sc-participant-info');
 				info.appendChild(el('span', 'sc-participant-name', room.name));
-				info.appendChild(el('span', 'sc-participant-sub', room.id + ' • ' + room.role));
+				info.appendChild(el('span', 'sc-participant-sub', room.roomCode + ' • ' + room.memberCount + ' member(s)'));
 
-				const badge = el('span', 'sc-badge sc-badge-mock', 'Mock');
+				const badge = el('span', 'sc-badge sc-badge-accent', room.currentRole);
 				item.appendChild(info);
 				item.appendChild(badge);
 				list.appendChild(item);
 			});
-			recentCard.appendChild(list);
+			roomsCard.appendChild(list);
 		}
 
-		fragment.appendChild(recentCard);
+		fragment.appendChild(roomsCard);
 		return fragment;
 	}
 
-	function renderActiveRoom(room) {
+	function renderActiveRoom(snapshot) {
+		const room = snapshot.activeRoom;
+		const members = snapshot.members || [];
 		const fragment = document.createDocumentFragment();
 
-		const connBanner = el('div', 'sc-status-banner');
+		const connBanner = el('div', 'sc-status-banner sc-status-banner-connected');
 		const connLeft = el('div', 'sc-brand');
-		connLeft.appendChild(el('span', 'sc-status-dot sc-dot-mock'));
-		connLeft.appendChild(el('span', '', 'Local Preview Mode (Not Connected to Server)'));
+		connLeft.appendChild(el('span', 'sc-status-dot sc-dot-online'));
+		connLeft.appendChild(el('span', '', 'Connected to Syncode Backend'));
 		connBanner.appendChild(connLeft);
+
+		const refreshBtn = el('button', 'sc-link-btn', 'Refresh');
+		refreshBtn.type = 'button';
+		refreshBtn.addEventListener('click', function () {
+			post('refreshActiveRoom');
+		});
+		connBanner.appendChild(refreshBtn);
 		fragment.appendChild(connBanner);
 
 		const roomCard = el('section', 'sc-card');
 		const roomTop = el('div', 'sc-section-header');
 		roomTop.appendChild(el('h3', 'sc-section-title', 'Active Room'));
-		roomTop.appendChild(
-			el(
-				'span',
-				'sc-badge sc-badge-accent',
-				room.status === 'mock-active' ? 'Host (Mock)' : 'Guest (Mock)'
-			)
-		);
+		roomTop.appendChild(el('span', 'sc-badge sc-badge-accent', room.currentRole));
 		roomCard.appendChild(roomTop);
 
 		const meta = el('div', 'sc-room-meta');
@@ -177,12 +309,11 @@ export function getWebviewScript(): string {
 		}
 
 		const idRow = el('div', 'sc-room-id-row');
-		idRow.appendChild(el('span', 'sc-room-id', room.id));
+		idRow.appendChild(el('span', 'sc-room-id', room.roomCode));
 		const copyBtn = el('button', 'sc-btn sc-btn-secondary sc-btn-sm', 'Copy');
 		copyBtn.type = 'button';
-		copyBtn.setAttribute('aria-label', 'Copy Room ID');
 		copyBtn.addEventListener('click', function () {
-			post('copyRoomId', { roomId: room.id });
+			post('copyRoomCode', { roomCode: room.roomCode });
 		});
 		idRow.appendChild(copyBtn);
 		meta.appendChild(idRow);
@@ -194,80 +325,85 @@ export function getWebviewScript(): string {
 			post('showRoomInfo');
 		});
 		roomActions.appendChild(infoBtn);
-		meta.appendChild(roomActions);
 
+		if (room.currentRole === 'OWNER') {
+			const inviteBtn = el('button', 'sc-btn sc-btn-primary sc-btn-sm', 'Invite');
+			inviteBtn.type = 'button';
+			inviteBtn.addEventListener('click', function () {
+				post('createInvitation');
+			});
+			roomActions.appendChild(inviteBtn);
+		}
+		meta.appendChild(roomActions);
 		roomCard.appendChild(meta);
 		fragment.appendChild(roomCard);
 
-		const participantsCard = el('section', 'sc-card');
-		const pHeader = el('div', 'sc-section-header');
-		pHeader.appendChild(el('h3', 'sc-section-title', 'Participants (' + room.participants.length + ')'));
-		pHeader.appendChild(el('span', 'sc-badge sc-badge-mock', 'Mock List'));
-		participantsCard.appendChild(pHeader);
+		const membersCard = el('section', 'sc-card');
+		const mHeader = el('div', 'sc-section-header');
+		mHeader.appendChild(el('h3', 'sc-section-title', 'Members (' + members.length + ')'));
+		mHeader.appendChild(el('span', 'sc-badge', room.visibility));
+		membersCard.appendChild(mHeader);
 
-		const pList = el('div', 'sc-list');
-		room.participants.forEach(function (p) {
+		const mList = el('div', 'sc-list');
+		members.forEach(function (m) {
 			const row = el('div', 'sc-participant');
 			const left = el('div', 'sc-participant-left');
 
-			const avatar = el('div', p.isLocalUser ? 'sc-avatar' : 'sc-avatar sc-avatar-mock', p.initials);
-			const dotClass =
-				p.presence === 'online'
-					? 'sc-dot-online'
-					: p.presence === 'idle'
-						? 'sc-dot-idle'
-						: 'sc-dot-offline';
-			avatar.appendChild(el('span', 'sc-avatar-dot ' + dotClass));
+			const avatar = el('div', m.isCurrentUser ? 'sc-avatar' : 'sc-avatar sc-avatar-mock', initialsFrom(m.displayName));
+			avatar.appendChild(el('span', 'sc-avatar-dot sc-dot-online'));
 
 			const pInfo = el('div', 'sc-participant-info');
-			pInfo.appendChild(el('span', 'sc-participant-name', p.displayName));
-			const subText = p.activeFile ? 'Viewing ' + p.activeFile : p.role.toUpperCase();
-			pInfo.appendChild(el('span', 'sc-participant-sub', subText));
+			pInfo.appendChild(el('span', 'sc-participant-name', m.displayName));
+			pInfo.appendChild(el('span', 'sc-participant-sub', '@' + m.username));
 
 			left.appendChild(avatar);
 			left.appendChild(pInfo);
 
 			const tags = el('div', 'sc-participant-tags');
-			tags.appendChild(el('span', 'sc-badge', p.role));
-			if (p.isLocalUser) {
+			tags.appendChild(el('span', 'sc-badge', m.role));
+			if (m.isCurrentUser) {
 				tags.appendChild(el('span', 'sc-badge sc-badge-local', 'You'));
-			} else if (p.isMock) {
-				tags.appendChild(el('span', 'sc-badge sc-badge-mock', 'Mock'));
+			}
+
+			if (room.currentRole === 'OWNER' && !m.isCurrentUser && m.role !== 'OWNER') {
+				const nextRole = m.role === 'EDITOR' ? 'VIEWER' : 'EDITOR';
+				const roleBtn = el('button', 'sc-link-btn', nextRole === 'EDITOR' ? 'Make Editor' : 'Make Viewer');
+				roleBtn.type = 'button';
+				roleBtn.addEventListener('click', function () {
+					post('updateMemberRole', { userId: m.userId, role: nextRole });
+				});
+				tags.appendChild(roleBtn);
+
+				const removeBtn = el('button', 'sc-link-btn', 'Remove');
+				removeBtn.type = 'button';
+				removeBtn.addEventListener('click', function () {
+					post('removeMember', { userId: m.userId });
+				});
+				tags.appendChild(removeBtn);
 			}
 
 			row.appendChild(left);
 			row.appendChild(tags);
-			pList.appendChild(row);
+			mList.appendChild(row);
 		});
-		participantsCard.appendChild(pList);
-		fragment.appendChild(participantsCard);
+		membersCard.appendChild(mList);
+		fragment.appendChild(membersCard);
 
-		const wsCard = el('section', 'sc-card');
-		const wsHeader = el('div', 'sc-section-header');
-		wsHeader.appendChild(el('h3', 'sc-section-title', 'Shared Workspace'));
-		wsHeader.appendChild(el('span', 'sc-badge', 'Preview'));
-		wsCard.appendChild(wsHeader);
-
-		if (!room.sharedWorkspace || room.sharedWorkspace.length === 0) {
-			wsCard.appendChild(el('div', 'sc-empty', 'No workspace folder open in VS Code.'));
-		} else {
-			const wsList = el('div', 'sc-list');
-			room.sharedWorkspace.forEach(function (item) {
-				const row = el('div', 'sc-workspace-item');
-				row.appendChild(el('span', 'sc-workspace-name', item.name));
-				row.appendChild(el('span', 'sc-badge', item.access));
-				wsList.appendChild(row);
+		if (room.currentRole === 'OWNER') {
+			const deleteBtn = el('button', 'sc-btn sc-btn-danger', 'Delete Room');
+			deleteBtn.type = 'button';
+			deleteBtn.addEventListener('click', function () {
+				post('deleteRoom');
 			});
-			wsCard.appendChild(wsList);
+			fragment.appendChild(deleteBtn);
+		} else {
+			const leaveBtn = el('button', 'sc-btn sc-btn-danger', 'Leave Room');
+			leaveBtn.type = 'button';
+			leaveBtn.addEventListener('click', function () {
+				post('leaveRoom');
+			});
+			fragment.appendChild(leaveBtn);
 		}
-		fragment.appendChild(wsCard);
-
-		const leaveBtn = el('button', 'sc-btn sc-btn-danger', 'Leave Room');
-		leaveBtn.type = 'button';
-		leaveBtn.addEventListener('click', function () {
-			post('leaveRoom');
-		});
-		fragment.appendChild(leaveBtn);
 
 		return fragment;
 	}
@@ -279,7 +415,7 @@ export function getWebviewScript(): string {
 		root.innerHTML = '';
 
 		const container = el('div', 'sc-container');
-		container.appendChild(renderHeader());
+		container.appendChild(renderHeader(currentState.snapshot));
 
 		const errBanner = renderErrorBanner();
 		if (errBanner) {
@@ -287,9 +423,11 @@ export function getWebviewScript(): string {
 		}
 
 		if (currentState.loading || !currentState.snapshot) {
-			container.appendChild(el('div', 'sc-loading', 'Loading Syncode...'));
+			container.appendChild(el('div', 'sc-loading', 'Connecting to Syncode...'));
+		} else if (!currentState.snapshot.user) {
+			container.appendChild(renderAuthView(currentState.snapshot));
 		} else if (currentState.snapshot.activeRoom) {
-			container.appendChild(renderActiveRoom(currentState.snapshot.activeRoom));
+			container.appendChild(renderActiveRoom(currentState.snapshot));
 		} else {
 			container.appendChild(renderHome(currentState.snapshot));
 		}
@@ -304,10 +442,12 @@ export function getWebviewScript(): string {
 		}
 		if (message.type === 'stateUpdate') {
 			currentState.loading = false;
+			currentState.submitting = false;
 			currentState.snapshot = message.payload;
 			render();
 		} else if (message.type === 'error') {
 			currentState.loading = false;
+			currentState.submitting = false;
 			currentState.error = typeof message.payload === 'string' ? message.payload : 'An unexpected UI error occurred.';
 			render();
 		}

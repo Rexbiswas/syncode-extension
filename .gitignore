@@ -3,3 +3,7 @@ dist
 node_modules
 .vscode-test/
 *.vsix
+.env
+apps/server/node_modules
+apps/server/dist
+apps/server/.env

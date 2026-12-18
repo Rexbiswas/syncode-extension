@@ -1,6 +1,12 @@
 import * as assert from 'assert';
 import * as vscode from 'vscode';
+import { AuthUser, RoomDetails, RoomMember } from '../models/room';
+import { ApiClient } from '../services/apiClient';
+import { AuthService } from '../services/authService';
+import { InvitationService } from '../services/invitationService';
+import { RoomService } from '../services/roomService';
 import { RoomStateService } from '../services/roomStateService';
+import { SessionStorageService } from '../services/sessionStorageService';
 import { SettingsService } from '../services/settingsService';
 import { SyncodeLogger } from '../utils/logger';
 
@@ -14,10 +20,7 @@ class InMemoryMemento implements vscode.Memento {
 	public get<T>(key: string): T | undefined;
 	public get<T>(key: string, defaultValue: T): T;
 	public get<T>(key: string, defaultValue?: T): T | undefined {
-		if (this.store.has(key)) {
-			return this.store.get(key) as T;
-		}
-		return defaultValue;
+		return this.store.has(key) ? (this.store.get(key) as T) : defaultValue;
 	}
 
 	public async update(key: string, value: unknown): Promise<void> {
@@ -29,99 +32,169 @@ class InMemoryMemento implements vscode.Memento {
 	}
 }
 
+class InMemorySecretStorage implements vscode.SecretStorage {
+	private readonly secrets = new Map<string, string>();
+	private readonly emitter = new vscode.EventEmitter<vscode.SecretStorageChangeEvent>();
+	public readonly onDidChange = this.emitter.event;
+
+	public async get(key: string): Promise<string | undefined> {
+		return this.secrets.get(key);
+	}
+
+	public async store(key: string, value: string): Promise<void> {
+		this.secrets.set(key, value);
+		this.emitter.fire({ key });
+	}
+
+	public async delete(key: string): Promise<void> {
+		this.secrets.delete(key);
+		this.emitter.fire({ key });
+	}
+
+	public async keys(): Promise<string[]> {
+		return Array.from(this.secrets.keys());
+	}
+}
+
 function createMockContext(): vscode.ExtensionContext {
-	const workspaceState = new InMemoryMemento();
-	const globalState = new InMemoryMemento();
 	return {
-		workspaceState,
-		globalState,
+		workspaceState: new InMemoryMemento(),
+		globalState: new InMemoryMemento(),
+		secrets: new InMemorySecretStorage(),
 	} as unknown as vscode.ExtensionContext;
 }
 
-suite('RoomStateService Test Suite', () => {
-	test('Creates a mock room with local user and mock participants', async () => {
+suite('Phase 2 RoomStateService & Auth Integration Suite', () => {
+	test('Logs in, creates room, recovers session & active room, and leaves cleanly', async () => {
 		const context = createMockContext();
 		const settings = new SettingsService();
 		const logger = new SyncodeLogger('Syncode Test');
-		const service = new RoomStateService(context, settings, logger);
+		const sessionStorage = new SessionStorageService(context.secrets);
 
-		const room = await service.createMockRoom('Sprint Pairing', 'Debugging API');
-		assert.strictEqual(room.name, 'Sprint Pairing');
-		assert.strictEqual(room.description, 'Debugging API');
-		assert.strictEqual(room.isMock, true);
-		assert.strictEqual(room.currentRole, 'host');
-		assert.match(room.id, /^SYNC-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+		const sampleUser: AuthUser = {
+			id: 'user-1',
+			username: 'alice_dev',
+			email: 'alice@example.com',
+			displayName: 'Alice Dev',
+			avatarUrl: null,
+			createdAt: new Date().toISOString(),
+		};
 
-		const localUsers = room.participants.filter((p) => p.isLocalUser);
-		const mockUsers = room.participants.filter((p) => p.isMock);
-		assert.strictEqual(localUsers.length, 1);
-		assert.strictEqual(localUsers[0].isMock, false);
-		assert.ok(mockUsers.length >= 1);
+		const sampleRoom: RoomDetails = {
+			id: 'room-1',
+			roomCode: 'SYNC-AB12-CD34',
+			name: 'Backend Integration',
+			description: 'Real room',
+			visibility: 'INVITE_ONLY',
+			status: 'ACTIVE',
+			owner: sampleUser,
+			currentRole: 'OWNER',
+			memberCount: 1,
+			createdAt: new Date().toISOString(),
+		};
 
-		service.dispose();
-		settings.dispose();
-		logger.dispose();
-	});
+		const sampleMembers: RoomMember[] = [
+			{
+				userId: 'user-1',
+				username: 'alice_dev',
+				displayName: 'Alice Dev',
+				avatarUrl: null,
+				role: 'OWNER',
+				joinedAt: new Date().toISOString(),
+				isCurrentUser: true,
+			},
+		];
 
-	test('Persists active room in workspaceState across service reload', async () => {
-		const context = createMockContext();
-		const settings1 = new SettingsService();
-		const logger1 = new SyncodeLogger('Syncode Test');
-		const service1 = new RoomStateService(context, settings1, logger1);
+		let joinedGuestRoom: RoomDetails | undefined;
 
-		const created = await service1.createMockRoom('Persistent Room');
-		service1.dispose();
-		settings1.dispose();
-		logger1.dispose();
+		const fakeApiClient = {
+			setUnauthorizedHandler: () => undefined,
+			request: async <T>(method: string, path: string): Promise<T> => {
+				if (method === 'POST' && path === '/api/auth/login') {
+					return {
+						user: sampleUser,
+						sessionToken: 'opaque-test-token',
+						expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+					} as T;
+				}
+				if (method === 'GET' && path === '/api/auth/me') {
+					return { user: sampleUser } as T;
+				}
+				if (method === 'POST' && path === '/api/rooms') {
+					return { room: sampleRoom } as T;
+				}
+				if (method === 'GET' && path === '/api/rooms') {
+					return { rooms: [sampleRoom] } as T;
+				}
+				if (method === 'GET' && path === '/api/rooms/room-1') {
+					return { room: sampleRoom } as T;
+				}
+				if (method === 'GET' && path.endsWith('/members')) {
+					return { members: sampleMembers } as T;
+				}
+				if (method === 'POST' && path.startsWith('/api/invitations/')) {
+					joinedGuestRoom = { ...sampleRoom, id: 'room-2', currentRole: 'EDITOR' };
+					return { room: joinedGuestRoom } as T;
+				}
+				if (method === 'POST' && path === '/api/rooms/room-2/leave') {
+					return { left: true } as T;
+				}
+				if (method === 'POST' && path === '/api/auth/logout') {
+					return { loggedOut: true } as T;
+				}
+				throw new Error(`Unexpected API call: ${method} ${path}`);
+			},
+		} as unknown as ApiClient;
 
-		const settings2 = new SettingsService();
-		const logger2 = new SyncodeLogger('Syncode Test');
-		const service2 = new RoomStateService(context, settings2, logger2);
+		const authService = new AuthService(fakeApiClient, sessionStorage, logger);
+		const roomService = new RoomService(fakeApiClient);
+		const invitationService = new InvitationService(fakeApiClient);
+		const state1 = new RoomStateService(
+			context,
+			authService,
+			roomService,
+			invitationService,
+			settings,
+			logger
+		);
 
-		const restored = service2.getActiveRoom();
-		assert.ok(restored, 'Active room should be restored from workspaceState');
-		assert.strictEqual(restored?.id, created.id);
-		assert.strictEqual(restored?.name, 'Persistent Room');
-		assert.strictEqual(service2.getRecentRooms().length, 1);
+		const user = await state1.login({ identifier: 'alice_dev', password: 'Password123' });
+		assert.strictEqual(user.username, 'alice_dev');
+		assert.strictEqual(await sessionStorage.getToken(), 'opaque-test-token');
 
-		service2.dispose();
-		settings2.dispose();
-		logger2.dispose();
-	});
+		const created = await state1.createRoom('Backend Integration', 'Real room');
+		assert.strictEqual(created.roomCode, 'SYNC-AB12-CD34');
+		assert.strictEqual(state1.getMembers().length, 1);
+		state1.dispose();
 
-	test('Joins a mock room as guest and leaves cleanly', async () => {
-		const context = createMockContext();
-		const settings = new SettingsService();
-		const logger = new SyncodeLogger('Syncode Test');
-		const service = new RoomStateService(context, settings, logger);
+		// Simulate extension reload and session + room recovery
+		const authService2 = new AuthService(fakeApiClient, sessionStorage, logger);
+		const state2 = new RoomStateService(
+			context,
+			authService2,
+			roomService,
+			invitationService,
+			settings,
+			logger
+		);
+		await state2.initialize();
 
-		const joined = await service.joinMockRoom('sync-ab12-cd34');
-		assert.strictEqual(joined.id, 'SYNC-AB12-CD34');
-		assert.strictEqual(joined.currentRole, 'guest');
-		assert.strictEqual(joined.status, 'mock-joined');
+		assert.strictEqual(state2.getSnapshot().user?.username, 'alice_dev');
+		assert.strictEqual(state2.getActiveRoom()?.id, 'room-1');
 
-		const left = await service.leaveRoom();
-		assert.strictEqual(left?.id, 'SYNC-AB12-CD34');
-		assert.strictEqual(service.getActiveRoom(), undefined);
+		// Join via invitation URI and leave
+		const joined = await state2.joinByCodeOrInvitation('syncode://join/INV-TEST-1234-5678');
+		assert.strictEqual(joined.id, 'room-2');
+		await state2.leaveActiveRoom();
+		assert.strictEqual(state2.getActiveRoom(), undefined);
 
-		const secondLeave = await service.leaveRoom();
-		assert.strictEqual(secondLeave, undefined);
+		// Logout clears SecretStorage
+		await state2.logout();
+		assert.strictEqual(await sessionStorage.getToken(), undefined);
 
-		service.dispose();
-		settings.dispose();
-		logger.dispose();
-	});
-
-	test('Rejects empty room name and invalid room ID', async () => {
-		const context = createMockContext();
-		const settings = new SettingsService();
-		const logger = new SyncodeLogger('Syncode Test');
-		const service = new RoomStateService(context, settings, logger);
-
-		await assert.rejects(() => service.createMockRoom('   '), /cannot be empty/i);
-		await assert.rejects(() => service.joinMockRoom('!!bad!!'), /may only contain/i);
-
-		service.dispose();
+		state2.dispose();
+		authService.dispose();
+		authService2.dispose();
 		settings.dispose();
 		logger.dispose();
 	});

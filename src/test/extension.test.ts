@@ -17,9 +17,11 @@ suite('Extension Test Suite', () => {
 		const api = await extension.activate();
 		assert.ok(api, 'Syncode activate() should return extension API');
 		assert.ok(api.roomStateService, 'Extension API should expose roomStateService');
+		assert.ok(api.authService, 'Extension API should expose authService');
+		assert.ok(api.sessionStorage, 'Extension API should expose sessionStorage');
 	});
 
-	test('All Syncode commands are registered', async () => {
+	test('All Syncode Phase 1 & Phase 2 commands are registered', async () => {
 		const commands = await vscode.commands.getCommands(true);
 		const expectedCommands = [
 			'syncode.helloWorld',
@@ -29,6 +31,11 @@ suite('Extension Test Suite', () => {
 			'syncode.leaveRoom',
 			'syncode.showRoomInfo',
 			'syncode.openSettings',
+			'syncode.login',
+			'syncode.register',
+			'syncode.logout',
+			'syncode.createInvitation',
+			'syncode.deleteRoom',
 		];
 
 		for (const cmd of expectedCommands) {

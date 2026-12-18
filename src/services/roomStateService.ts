@@ -1,267 +1,340 @@
 import * as vscode from 'vscode';
-import { Participant } from '../models/participant';
-import { MockRoom, RecentRoomSummary } from '../models/room';
-import { SettingsService } from './settingsService';
+import { AuthUser, RoomDetails, RoomMember, RoomRole, RoomVisibility } from '../models/room';
 import { SyncodeLogger } from '../utils/logger';
-import {
-	generateMockRoomId,
-	getInitials,
-	normalizeRoomId,
-	validateRoomId,
-	validateRoomName,
-} from '../utils/validators';
+import { validateRoomName } from '../utils/validators';
+import { ApiError } from './apiClient';
+import { AuthService, LoginPayload, RegisterPayload } from './authService';
+import { InvitationService } from './invitationService';
+import { RoomService } from './roomService';
+import { SettingsService } from './settingsService';
 
-const ACTIVE_ROOM_KEY = 'syncode.phase1.activeMockRoom';
-const RECENT_ROOMS_KEY = 'syncode.phase1.recentMockRooms';
-const MAX_RECENT_ROOMS = 6;
+const ACTIVE_ROOM_ID_KEY = 'syncode.phase2.activeRoomId';
 
 export interface RoomStateSnapshot {
-	activeRoom: MockRoom | undefined;
-	recentRooms: RecentRoomSummary[];
-	localDisplayName: string;
+	user: AuthUser | undefined;
+	activeRoom: RoomDetails | undefined;
+	members: RoomMember[];
+	myRooms: RoomDetails[];
+	apiBaseUrl: string;
+	backendReachable: boolean;
+	lastError: string | undefined;
 }
 
 /**
- * Manages Phase 1 local mock room state using VS Code workspaceState and globalState.
- * This service intentionally does not connect to any backend, WebSocket, or sync engine.
+ * Coordinates authenticated user, active backend room, room members, and room list state.
+ * Persists only the activeRoomId in workspaceState; session tokens live in VS Code SecretStorage.
  */
 export class RoomStateService implements vscode.Disposable {
+	private activeRoom: RoomDetails | undefined;
+	private members: RoomMember[] = [];
+	private myRooms: RoomDetails[] = [];
+	private backendReachable = true;
+	private lastError: string | undefined;
+
 	private readonly onDidChangeEmitter = new vscode.EventEmitter<RoomStateSnapshot>();
-	private readonly settingsListener: vscode.Disposable;
+	private readonly disposables: vscode.Disposable[] = [];
 
 	public readonly onDidChange = this.onDidChangeEmitter.event;
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
+		private readonly authService: AuthService,
+		private readonly roomService: RoomService,
+		private readonly invitationService: InvitationService,
 		private readonly settingsService: SettingsService,
 		private readonly logger: SyncodeLogger
 	) {
-		this.settingsListener = this.settingsService.onDidChange(() => {
-			this.emitSnapshot();
-		});
+		this.disposables.push(
+			this.authService.onDidChangeAuth((user) => {
+				if (!user) {
+					this.activeRoom = undefined;
+					this.members = [];
+					this.myRooms = [];
+					void this.context.workspaceState.update(ACTIVE_ROOM_ID_KEY, undefined);
+				}
+				this.emitSnapshot();
+			}),
+			this.settingsService.onDidChange(() => {
+				this.emitSnapshot();
+			})
+		);
 	}
 
 	public getSnapshot(): RoomStateSnapshot {
 		return {
-			activeRoom: this.getActiveRoom(),
-			recentRooms: this.getRecentRooms(),
-			localDisplayName: this.settingsService.getSettings().displayName,
+			user: this.authService.getCurrentUser(),
+			activeRoom: this.activeRoom,
+			members: this.members,
+			myRooms: this.myRooms,
+			apiBaseUrl: this.settingsService.getSettings().apiBaseUrl,
+			backendReachable: this.backendReachable,
+			lastError: this.lastError,
 		};
 	}
 
-	public getActiveRoom(): MockRoom | undefined {
-		const stored = this.context.workspaceState.get<MockRoom>(ACTIVE_ROOM_KEY);
-		if (!stored || !stored.id || !stored.name || stored.isMock !== true) {
-			return undefined;
-		}
-		return stored;
+	public getActiveRoom(): RoomDetails | undefined {
+		return this.activeRoom;
 	}
 
-	public getRecentRooms(): RecentRoomSummary[] {
-		const stored = this.context.globalState.get<RecentRoomSummary[]>(RECENT_ROOMS_KEY);
-		if (!Array.isArray(stored)) {
+	public getMembers(): RoomMember[] {
+		return this.members;
+	}
+
+	public async initialize(): Promise<void> {
+		const user = await this.authService.restoreSession();
+		if (!user) {
+			this.emitSnapshot();
+			return;
+		}
+
+		await this.refreshRooms();
+
+		const savedRoomId = this.context.workspaceState.get<string>(ACTIVE_ROOM_ID_KEY);
+		if (savedRoomId) {
+			try {
+				await this.openRoom(savedRoomId);
+			} catch (err) {
+				this.logger.warn(
+					`Could not restore active room ${savedRoomId}: ${err instanceof Error ? err.message : String(err)}`
+				);
+				await this.context.workspaceState.update(ACTIVE_ROOM_ID_KEY, undefined);
+			}
+		}
+
+		this.emitSnapshot();
+	}
+
+	public async login(payload: LoginPayload): Promise<AuthUser> {
+		this.lastError = undefined;
+		try {
+			const user = await this.authService.login(payload);
+			this.backendReachable = true;
+			await this.refreshRooms();
+			this.emitSnapshot();
+			return user;
+		} catch (err) {
+			this.handleApiError(err);
+			throw err;
+		}
+	}
+
+	public async register(payload: RegisterPayload): Promise<AuthUser> {
+		this.lastError = undefined;
+		try {
+			const user = await this.authService.register(payload);
+			this.backendReachable = true;
+			await this.refreshRooms();
+			this.emitSnapshot();
+			return user;
+		} catch (err) {
+			this.handleApiError(err);
+			throw err;
+		}
+	}
+
+	public async logout(): Promise<void> {
+		this.lastError = undefined;
+		await this.authService.logout();
+		this.activeRoom = undefined;
+		this.members = [];
+		this.myRooms = [];
+		await this.context.workspaceState.update(ACTIVE_ROOM_ID_KEY, undefined);
+		this.emitSnapshot();
+	}
+
+	public async refreshRooms(): Promise<RoomDetails[]> {
+		if (!this.authService.getCurrentUser()) {
+			this.myRooms = [];
+			this.emitSnapshot();
 			return [];
 		}
-		return stored.filter((item) => Boolean(item && item.id && item.name && item.isMock === true));
+
+		try {
+			this.myRooms = await this.roomService.listRooms();
+			this.backendReachable = true;
+			this.lastError = undefined;
+			this.emitSnapshot();
+			return this.myRooms;
+		} catch (err) {
+			this.handleApiError(err);
+			throw err;
+		}
 	}
 
-	public async createMockRoom(rawName: string, rawDescription = ''): Promise<MockRoom> {
+	public async createRoom(
+		rawName: string,
+		rawDescription = '',
+		visibility?: RoomVisibility
+	): Promise<RoomDetails> {
 		const nameError = validateRoomName(rawName);
 		if (nameError) {
 			throw new Error(nameError);
 		}
 
-		const name = rawName.trim();
-		const description = rawDescription.trim();
-		const localName = this.settingsService.getSettings().displayName;
-		const roomId = generateMockRoomId();
+		const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => ({ name: f.name }));
+		const resolvedVisibility =
+			visibility ?? this.settingsService.getSettings().defaultRoomVisibility;
 
-		const room: MockRoom = {
-			id: roomId,
-			name,
-			description,
-			owner: localName,
-			status: 'mock-active',
-			currentRole: 'host',
-			participants: this.buildMockParticipants(localName, 'host'),
-			sharedWorkspace: this.buildWorkspacePreview(),
-			createdAt: new Date().toISOString(),
-			hasUnsavedLocalState: true,
-			isMock: true,
-		};
+		try {
+			const room = await this.roomService.createRoom({
+				name: rawName.trim(),
+				description: rawDescription.trim(),
+				visibility: resolvedVisibility,
+				workspaceMetadata: folders.length > 0 ? { folders } : undefined,
+			});
 
-		await this.saveActiveRoom(room);
-		await this.recordRecentRoom(room);
-		this.logger.info(`Created Phase 1 mock room "${room.name}" (${room.id}).`);
-		this.emitSnapshot();
-		return room;
+			this.backendReachable = true;
+			this.lastError = undefined;
+			await this.setActiveRoom(room);
+			await this.refreshRooms();
+			this.logger.info(`Created room "${room.name}" (${room.roomCode}).`);
+			return room;
+		} catch (err) {
+			this.handleApiError(err);
+			throw err;
+		}
 	}
 
-	public async joinMockRoom(rawRoomId: string): Promise<MockRoom> {
-		const idError = validateRoomId(rawRoomId);
-		if (idError) {
-			throw new Error(idError);
+	public async joinByCodeOrInvitation(rawInput: string): Promise<RoomDetails> {
+		const cleaned = this.extractCodeFromInput(rawInput);
+		if (!cleaned) {
+			throw new Error('Room ID or invitation code cannot be empty.');
 		}
 
-		const roomId = normalizeRoomId(rawRoomId);
-		const localName = this.settingsService.getSettings().displayName;
-		const existingRecent = this.getRecentRooms().find((item) => item.id === roomId);
+		try {
+			const room = cleaned.toUpperCase().startsWith('INV-')
+				? await this.invitationService.acceptInvitation(cleaned)
+				: await this.roomService.joinRoom(cleaned);
 
-		const room: MockRoom = {
-			id: roomId,
-			name: existingRecent?.name ?? `Preview Room (${roomId})`,
-			description:
-				existingRecent?.description ||
-				'Phase 1 mock joined room preview. Real room joining requires Phase 2 backend.',
-			owner: 'Alex Rivera (Mock Host)',
-			status: 'mock-joined',
-			currentRole: 'guest',
-			participants: this.buildMockParticipants(localName, 'guest'),
-			sharedWorkspace: this.buildWorkspacePreview(),
-			createdAt: new Date().toISOString(),
-			hasUnsavedLocalState: true,
-			isMock: true,
-		};
-
-		await this.saveActiveRoom(room);
-		await this.recordRecentRoom(room);
-		this.logger.info(`Opened Phase 1 mock joined room (${room.id}).`);
-		this.emitSnapshot();
-		return room;
+			this.backendReachable = true;
+			this.lastError = undefined;
+			await this.setActiveRoom(room);
+			await this.refreshRooms();
+			this.logger.info(`Joined room "${room.name}" (${room.roomCode}).`);
+			return room;
+		} catch (err) {
+			this.handleApiError(err);
+			throw err;
+		}
 	}
 
-	public async leaveRoom(): Promise<MockRoom | undefined> {
-		const current = this.getActiveRoom();
+	public async openRoom(roomIdOrCode: string): Promise<RoomDetails> {
+		try {
+			const room = await this.roomService.getRoomDetails(roomIdOrCode);
+			this.backendReachable = true;
+			this.lastError = undefined;
+			await this.setActiveRoom(room);
+			return room;
+		} catch (err) {
+			this.handleApiError(err);
+			throw err;
+		}
+	}
+
+	public async refreshActiveRoom(): Promise<void> {
+		if (!this.activeRoom) {
+			return;
+		}
+		await this.openRoom(this.activeRoom.id);
+	}
+
+	public async leaveActiveRoom(): Promise<RoomDetails | undefined> {
+		const current = this.activeRoom;
 		if (!current) {
 			return undefined;
 		}
 
-		await this.context.workspaceState.update(ACTIVE_ROOM_KEY, undefined);
-		this.logger.info(`Left Phase 1 mock room "${current.name}" (${current.id}).`);
-		this.emitSnapshot();
-		return current;
+		try {
+			await this.roomService.leaveRoom(current.id);
+			this.backendReachable = true;
+			this.lastError = undefined;
+			await this.clearActiveRoom();
+			await this.refreshRooms();
+			this.logger.info(`Left room "${current.name}" (${current.roomCode}).`);
+			return current;
+		} catch (err) {
+			this.handleApiError(err);
+			throw err;
+		}
 	}
 
-	public async markUnsavedLocalState(dirty: boolean): Promise<void> {
-		const current = this.getActiveRoom();
+	public async deleteActiveRoom(): Promise<RoomDetails | undefined> {
+		const current = this.activeRoom;
 		if (!current) {
+			return undefined;
+		}
+
+		try {
+			await this.roomService.deleteRoom(current.id);
+			this.backendReachable = true;
+			this.lastError = undefined;
+			await this.clearActiveRoom();
+			await this.refreshRooms();
+			this.logger.info(`Deleted room "${current.name}" (${current.roomCode}).`);
+			return current;
+		} catch (err) {
+			this.handleApiError(err);
+			throw err;
+		}
+	}
+
+	public async updateMemberRole(
+		targetUserId: string,
+		role: Exclude<RoomRole, 'OWNER'>
+	): Promise<void> {
+		if (!this.activeRoom) {
 			return;
 		}
-		const updated: MockRoom = {
-			...current,
-			hasUnsavedLocalState: dirty,
-		};
-		await this.saveActiveRoom(updated);
-		this.emitSnapshot();
+		await this.roomService.updateMemberRole(this.activeRoom.id, targetUserId, role);
+		await this.refreshActiveRoom();
 	}
 
-	public async clearRecentRooms(): Promise<void> {
-		await this.context.globalState.update(RECENT_ROOMS_KEY, []);
-		this.logger.info('Cleared Phase 1 recent mock rooms list.');
-		this.emitSnapshot();
+	public async removeMember(targetUserId: string): Promise<void> {
+		if (!this.activeRoom) {
+			return;
+		}
+		await this.roomService.removeMember(this.activeRoom.id, targetUserId);
+		await this.refreshActiveRoom();
 	}
 
 	public dispose(): void {
-		this.settingsListener.dispose();
+		for (const d of this.disposables) {
+			d.dispose();
+		}
 		this.onDidChangeEmitter.dispose();
 	}
 
-	private async saveActiveRoom(room: MockRoom): Promise<void> {
-		await this.context.workspaceState.update(ACTIVE_ROOM_KEY, room);
+	private async setActiveRoom(room: RoomDetails): Promise<void> {
+		this.activeRoom = room;
+		this.members = await this.roomService.listMembers(room.id);
+		await this.context.workspaceState.update(ACTIVE_ROOM_ID_KEY, room.id);
+		this.emitSnapshot();
 	}
 
-	private async recordRecentRoom(room: MockRoom): Promise<void> {
-		const entry: RecentRoomSummary = {
-			id: room.id,
-			name: room.name,
-			description: room.description,
-			lastVisitedAt: new Date().toISOString(),
-			role: room.currentRole,
-			isMock: true,
-		};
-
-		const existing = this.getRecentRooms().filter((item) => item.id !== room.id);
-		const next = [entry, ...existing].slice(0, MAX_RECENT_ROOMS);
-		await this.context.globalState.update(RECENT_ROOMS_KEY, next);
+	private async clearActiveRoom(): Promise<void> {
+		this.activeRoom = undefined;
+		this.members = [];
+		await this.context.workspaceState.update(ACTIVE_ROOM_ID_KEY, undefined);
+		this.emitSnapshot();
 	}
 
-	private buildMockParticipants(localName: string, localRole: 'host' | 'guest'): Participant[] {
-		const localUser: Participant = {
-			id: 'local-user',
-			displayName: localName,
-			initials: getInitials(localName),
-			role: localRole,
-			presence: 'online',
-			isLocalUser: true,
-			isMock: false,
-			activeFile: this.getActiveEditorFileName(),
-		};
-
-		if (localRole === 'host') {
-			return [
-				localUser,
-				{
-					id: 'mock-participant-1',
-					displayName: 'Alex Rivera (Mock)',
-					initials: 'AR',
-					role: 'guest',
-					presence: 'online',
-					isLocalUser: false,
-					isMock: true,
-					activeFile: 'src/extension.ts',
-				},
-				{
-					id: 'mock-participant-2',
-					displayName: 'Samira Chen (Mock)',
-					initials: 'SC',
-					role: 'guest',
-					presence: 'idle',
-					isLocalUser: false,
-					isMock: true,
-				},
-			];
+	private extractCodeFromInput(rawInput: string): string {
+		const trimmed = rawInput.trim();
+		const prefix = 'syncode://join/';
+		if (trimmed.toLowerCase().startsWith(prefix)) {
+			return trimmed.slice(prefix.length).trim();
 		}
-
-		return [
-			{
-				id: 'mock-host-1',
-				displayName: 'Alex Rivera (Mock)',
-				initials: 'AR',
-				role: 'host',
-				presence: 'online',
-				isLocalUser: false,
-				isMock: true,
-				activeFile: 'src/extension.ts',
-			},
-			localUser,
-			{
-				id: 'mock-participant-2',
-				displayName: 'Samira Chen (Mock)',
-				initials: 'SC',
-				role: 'guest',
-				presence: 'idle',
-				isLocalUser: false,
-				isMock: true,
-			},
-		];
+		return trimmed;
 	}
 
-	private buildWorkspacePreview(): MockRoom['sharedWorkspace'] {
-		const folders = vscode.workspace.workspaceFolders ?? [];
-		return folders.map((folder) => ({
-			name: folder.name,
-			path: folder.uri.fsPath,
-			type: 'folder',
-			access: 'read-write',
-		}));
-	}
-
-	private getActiveEditorFileName(): string | undefined {
-		const editor = vscode.window.activeTextEditor;
-		if (!editor) {
-			return undefined;
+	private handleApiError(err: unknown): void {
+		if (err instanceof ApiError) {
+			this.backendReachable = !err.isNetworkError;
+			this.lastError = err.message;
+		} else {
+			this.lastError = err instanceof Error ? err.message : 'Unexpected error.';
 		}
-		return vscode.workspace.asRelativePath(editor.document.uri, false);
+		this.emitSnapshot();
 	}
 
 	private emitSnapshot(): void {

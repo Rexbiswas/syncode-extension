@@ -476,5 +476,78 @@ html, body {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+.sc-tabs {
+	display: flex;
+	gap: 4px;
+	background-color: var(--sc-bg);
+	border: 1px solid var(--sc-border);
+	border-radius: 6px;
+	padding: 3px;
+}
+
+.sc-tab {
+	flex: 1;
+	background: transparent;
+	border: none;
+	color: var(--sc-text-muted);
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	padding: 6px 8px;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.sc-tab-active {
+	background-color: var(--sc-surface-hover);
+	color: var(--sc-text);
+}
+
+.sc-form {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.sc-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.sc-label {
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--sc-text-muted);
+}
+
+.sc-input {
+	width: 100%;
+	padding: 7px 9px;
+	border-radius: 6px;
+	border: 1px solid var(--sc-border);
+	background-color: var(--sc-bg);
+	color: var(--sc-text);
+	font-family: inherit;
+	font-size: 12px;
+}
+
+.sc-input:focus {
+	outline: none;
+	border-color: var(--sc-accent);
+}
+
+.sc-status-banner-connected {
+	background-color: rgba(34, 197, 94, 0.1);
+	border-color: rgba(34, 197, 94, 0.3);
+	color: #86EFAC;
+}
+
+.sc-status-banner-offline {
+	background-color: rgba(239, 68, 68, 0.1);
+	border-color: rgba(239, 68, 68, 0.35);
+	color: #FCA5A5;
+}
 `;
 }

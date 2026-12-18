@@ -1,46 +1,55 @@
-import { Participant, ParticipantRole } from './participant';
+export type RoomRole = 'OWNER' | 'EDITOR' | 'VIEWER';
+export type RoomVisibility = 'PUBLIC' | 'PRIVATE' | 'INVITE_ONLY';
+export type RoomStatus = 'ACTIVE' | 'ARCHIVED';
 
-/**
- * Connection/lifecycle status for a Phase 1 local mock room.
- */
-export type RoomStatus = 'mock-active' | 'mock-joined';
-
-/**
- * Represents a workspace folder or file shown in the Shared Workspace preview.
- */
-export interface SharedWorkspaceItem {
-	name: string;
-	path: string;
-	type: 'folder' | 'file';
-	access: 'read-write' | 'read-only';
+export interface UserSummary {
+	id: string;
+	username: string;
+	displayName: string;
+	avatarUrl: string | null;
 }
 
-/**
- * Phase 1 local preview room state.
- * Clearly separated from future Phase 2 backend/WebSocket room models.
- */
-export interface MockRoom {
-	id: string;
-	name: string;
-	description: string;
-	owner: string;
-	status: RoomStatus;
-	currentRole: ParticipantRole;
-	participants: Participant[];
-	sharedWorkspace: SharedWorkspaceItem[];
+export interface AuthUser extends UserSummary {
+	email: string;
 	createdAt: string;
-	hasUnsavedLocalState: boolean;
-	isMock: true;
 }
 
-/**
- * Summary entry persisted in globalState for the Recent Rooms list.
- */
-export interface RecentRoomSummary {
+export interface RoomMember {
+	userId: string;
+	username: string;
+	displayName: string;
+	avatarUrl: string | null;
+	role: RoomRole;
+	joinedAt: string;
+	isCurrentUser: boolean;
+}
+
+export interface RoomDetails {
 	id: string;
+	roomCode: string;
 	name: string;
 	description: string;
-	lastVisitedAt: string;
-	role: ParticipantRole;
-	isMock: true;
+	visibility: RoomVisibility;
+	status: RoomStatus;
+	owner: UserSummary;
+	currentRole: RoomRole;
+	memberCount: number;
+	createdAt: string;
+	workspaceMetadata?: {
+		folders?: Array<{ name: string }>;
+	} | null;
+}
+
+export interface InvitationDetails {
+	id: string;
+	code?: string;
+	proposedUri?: string;
+	codePrefix: string;
+	roomId?: string;
+	roomCode?: string;
+	role: RoomRole;
+	maxUses: number | null;
+	useCount: number;
+	expiresAt: string;
+	createdAt: string;
 }

@@ -3,7 +3,7 @@ import { RoomStateService } from '../services/roomStateService';
 import { SyncodeLogger } from '../utils/logger';
 
 /**
- * Displays structured information about the currently active Phase 1 mock room.
+ * Displays structured information about the currently active backend room.
  */
 export async function showRoomInfoCommand(
 	roomStateService: RoomStateService,
@@ -13,37 +13,34 @@ export async function showRoomInfoCommand(
 		const activeRoom = roomStateService.getActiveRoom();
 		if (!activeRoom) {
 			vscode.window.showInformationMessage(
-				'Syncode: No active room. Create or join a preview room first.'
+				'Syncode: No active room. Create or join a room first.'
 			);
 			return;
 		}
 
-		const statusLabel =
-			activeRoom.status === 'mock-active' ? 'Active (Local Mock)' : 'Joined (Local Mock)';
-		const participantCount = activeRoom.participants.length;
-		const mockCount = activeRoom.participants.filter((p) => p.isMock).length;
-
 		const details = [
 			`Room Name: ${activeRoom.name}`,
+			`Room Code: ${activeRoom.roomCode}`,
 			`Room ID: ${activeRoom.id}`,
-			`Owner: ${activeRoom.owner}`,
-			`Status: ${statusLabel}`,
+			`Owner: ${activeRoom.owner.displayName} (@${activeRoom.owner.username})`,
+			`Visibility: ${activeRoom.visibility}`,
+			`Status: ${activeRoom.status}`,
 			`Current Role: ${activeRoom.currentRole}`,
-			`Participants: ${participantCount} total (${mockCount} mock preview)`,
+			`Members: ${activeRoom.memberCount}`,
 		].join('\n');
 
 		const action = await vscode.window.showInformationMessage(
-			'Syncode Room Information (Phase 1 Preview)',
+			'Syncode Room Information',
 			{ modal: true, detail: details },
-			'Copy Room ID'
+			'Copy Room Code'
 		);
 
-		if (action === 'Copy Room ID') {
-			await vscode.env.clipboard.writeText(activeRoom.id);
-			vscode.window.showInformationMessage(`Copied room ID ${activeRoom.id} to clipboard.`);
+		if (action === 'Copy Room Code') {
+			await vscode.env.clipboard.writeText(activeRoom.roomCode);
+			vscode.window.showInformationMessage(`Copied room code ${activeRoom.roomCode} to clipboard.`);
 		}
 
-		logger.info(`Displayed room info for ${activeRoom.id}.`);
+		logger.info(`Displayed room info for ${activeRoom.roomCode}.`);
 	} catch (err) {
 		logger.error('Failed to show room information', err);
 		vscode.window.showErrorMessage('Syncode: Could not display room information.');

@@ -3,7 +3,7 @@ import { RoomStateService, RoomStateSnapshot } from './roomStateService';
 import { SettingsService } from './settingsService';
 
 /**
- * Displays the current Syncode Phase 1 room/connection preview state in the VS Code status bar.
+ * Displays Syncode authentication and active room status in the VS Code status bar.
  */
 export class StatusBarService implements vscode.Disposable {
 	private readonly statusBarItem: vscode.StatusBarItem;
@@ -32,12 +32,15 @@ export class StatusBarService implements vscode.Disposable {
 			return;
 		}
 
-		if (snapshot.activeRoom) {
-			this.statusBarItem.text = `$(broadcast) Syncode: ${snapshot.activeRoom.name} (Mock)`;
-			this.statusBarItem.tooltip = `Syncode Phase 1 Preview\nRoom ID: ${snapshot.activeRoom.id}\nRole: ${snapshot.activeRoom.currentRole}\nClick to open Syncode sidebar`;
+		if (!snapshot.user) {
+			this.statusBarItem.text = '$(account) Syncode: Signed Out';
+			this.statusBarItem.tooltip = 'Click to sign in to Syncode';
+		} else if (snapshot.activeRoom) {
+			this.statusBarItem.text = `$(broadcast) Syncode: ${snapshot.activeRoom.name}`;
+			this.statusBarItem.tooltip = `Room: ${snapshot.activeRoom.roomCode}\nRole: ${snapshot.activeRoom.currentRole}\nMembers: ${snapshot.activeRoom.memberCount}\nClick to open Syncode sidebar`;
 		} else {
-			this.statusBarItem.text = '$(plug) Syncode: Idle';
-			this.statusBarItem.tooltip = 'Syncode (Phase 1 Local Preview) — Click to open sidebar';
+			this.statusBarItem.text = `$(plug) Syncode: @${snapshot.user.username}`;
+			this.statusBarItem.tooltip = 'Syncode Connected — Click to open sidebar';
 		}
 
 		this.statusBarItem.show();

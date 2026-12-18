@@ -1,20 +1,32 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
+import { RoomRole } from '../models/room';
+import { ApiError } from '../services/apiClient';
 import { RoomStateService } from '../services/roomStateService';
 import { buildWebviewHtml } from '../ui/webview/html';
 import { SyncodeLogger } from '../utils/logger';
-import { validateRoomId } from '../utils/validators';
 
 export type WebviewMessage =
 	| { type: 'ready' }
+	| { type: 'login'; payload: { identifier: string; password: string } }
+	| {
+			type: 'register';
+			payload: { username: string; email: string; displayName: string; password: string };
+	  }
+	| { type: 'logout' }
 	| { type: 'createRoom' }
 	| { type: 'joinRoom' }
 	| { type: 'leaveRoom' }
+	| { type: 'deleteRoom' }
+	| { type: 'createInvitation' }
 	| { type: 'showRoomInfo' }
 	| { type: 'openSettings' }
-	| { type: 'clearRecentRooms' }
-	| { type: 'joinRecentRoom'; payload: { roomId: string } }
-	| { type: 'copyRoomId'; payload: { roomId: string } };
+	| { type: 'refreshRooms' }
+	| { type: 'refreshActiveRoom' }
+	| { type: 'openRoom'; payload: { roomId: string } }
+	| { type: 'copyRoomCode'; payload: { roomCode: string } }
+	| { type: 'updateMemberRole'; payload: { userId: string; role: Exclude<RoomRole, 'OWNER'> } }
+	| { type: 'removeMember'; payload: { userId: string } };
 
 /**
  * Validates and narrows an untrusted message received from the webview.
@@ -32,27 +44,101 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
 
 	switch (candidate.type) {
 		case 'ready':
+		case 'logout':
 		case 'createRoom':
 		case 'joinRoom':
 		case 'leaveRoom':
+		case 'deleteRoom':
+		case 'createInvitation':
 		case 'showRoomInfo':
 		case 'openSettings':
-		case 'clearRecentRooms':
+		case 'refreshRooms':
+		case 'refreshActiveRoom':
 			return { type: candidate.type };
-		case 'joinRecentRoom':
-		case 'copyRoomId': {
-			if (!candidate.payload || typeof candidate.payload !== 'object') {
-				return undefined;
-			}
-			const payload = candidate.payload as Record<string, unknown>;
-			if (typeof payload.roomId !== 'string' || payload.roomId.trim().length === 0) {
+
+		case 'login': {
+			const p = candidate.payload as Record<string, unknown> | undefined;
+			if (
+				!p ||
+				typeof p.identifier !== 'string' ||
+				typeof p.password !== 'string' ||
+				p.identifier.trim().length === 0 ||
+				p.password.length === 0
+			) {
 				return undefined;
 			}
 			return {
-				type: candidate.type,
-				payload: { roomId: payload.roomId.trim() },
+				type: 'login',
+				payload: { identifier: p.identifier.trim(), password: p.password },
 			};
 		}
+
+		case 'register': {
+			const p = candidate.payload as Record<string, unknown> | undefined;
+			if (
+				!p ||
+				typeof p.username !== 'string' ||
+				typeof p.email !== 'string' ||
+				typeof p.displayName !== 'string' ||
+				typeof p.password !== 'string' ||
+				p.username.trim().length === 0 ||
+				p.email.trim().length === 0 ||
+				p.displayName.trim().length === 0 ||
+				p.password.length === 0
+			) {
+				return undefined;
+			}
+			return {
+				type: 'register',
+				payload: {
+					username: p.username.trim(),
+					email: p.email.trim(),
+					displayName: p.displayName.trim(),
+					password: p.password,
+				},
+			};
+		}
+
+		case 'openRoom': {
+			const p = candidate.payload as Record<string, unknown> | undefined;
+			if (!p || typeof p.roomId !== 'string' || p.roomId.trim().length === 0) {
+				return undefined;
+			}
+			return { type: 'openRoom', payload: { roomId: p.roomId.trim() } };
+		}
+
+		case 'copyRoomCode': {
+			const p = candidate.payload as Record<string, unknown> | undefined;
+			if (!p || typeof p.roomCode !== 'string' || p.roomCode.trim().length === 0) {
+				return undefined;
+			}
+			return { type: 'copyRoomCode', payload: { roomCode: p.roomCode.trim() } };
+		}
+
+		case 'updateMemberRole': {
+			const p = candidate.payload as Record<string, unknown> | undefined;
+			if (
+				!p ||
+				typeof p.userId !== 'string' ||
+				p.userId.trim().length === 0 ||
+				(p.role !== 'EDITOR' && p.role !== 'VIEWER')
+			) {
+				return undefined;
+			}
+			return {
+				type: 'updateMemberRole',
+				payload: { userId: p.userId.trim(), role: p.role },
+			};
+		}
+
+		case 'removeMember': {
+			const p = candidate.payload as Record<string, unknown> | undefined;
+			if (!p || typeof p.userId !== 'string' || p.userId.trim().length === 0) {
+				return undefined;
+			}
+			return { type: 'removeMember', payload: { userId: p.userId.trim() } };
+		}
+
 		default:
 			return undefined;
 	}
@@ -141,6 +227,15 @@ export class SyncodeViewProvider implements vscode.WebviewViewProvider, vscode.D
 				case 'ready':
 					await this.postState();
 					break;
+				case 'login':
+					await this.roomStateService.login(message.payload);
+					break;
+				case 'register':
+					await this.roomStateService.register(message.payload);
+					break;
+				case 'logout':
+					await vscode.commands.executeCommand('syncode.logout');
+					break;
 				case 'createRoom':
 					await vscode.commands.executeCommand('syncode.createRoom');
 					break;
@@ -150,34 +245,50 @@ export class SyncodeViewProvider implements vscode.WebviewViewProvider, vscode.D
 				case 'leaveRoom':
 					await vscode.commands.executeCommand('syncode.leaveRoom');
 					break;
+				case 'deleteRoom':
+					await vscode.commands.executeCommand('syncode.deleteRoom');
+					break;
+				case 'createInvitation':
+					await vscode.commands.executeCommand('syncode.createInvitation');
+					break;
 				case 'showRoomInfo':
 					await vscode.commands.executeCommand('syncode.showRoomInfo');
 					break;
 				case 'openSettings':
 					await vscode.commands.executeCommand('syncode.openSettings');
 					break;
-				case 'clearRecentRooms':
-					await this.roomStateService.clearRecentRooms();
+				case 'refreshRooms':
+					await this.roomStateService.refreshRooms();
 					break;
-				case 'joinRecentRoom': {
-					const idError = validateRoomId(message.payload.roomId);
-					if (idError) {
-						await this.postError(idError);
-						return;
-					}
-					await vscode.commands.executeCommand('syncode.joinRoom', message.payload.roomId);
+				case 'refreshActiveRoom':
+					await this.roomStateService.refreshActiveRoom();
 					break;
-				}
-				case 'copyRoomId':
-					await vscode.env.clipboard.writeText(message.payload.roomId);
+				case 'openRoom':
+					await this.roomStateService.openRoom(message.payload.roomId);
+					break;
+				case 'copyRoomCode':
+					await vscode.env.clipboard.writeText(message.payload.roomCode);
 					vscode.window.showInformationMessage(
-						`Copied room ID ${message.payload.roomId} to clipboard.`
+						`Copied room code ${message.payload.roomCode} to clipboard.`
 					);
+					break;
+				case 'updateMemberRole':
+					await this.roomStateService.updateMemberRole(
+						message.payload.userId,
+						message.payload.role
+					);
+					break;
+				case 'removeMember':
+					await this.roomStateService.removeMember(message.payload.userId);
 					break;
 			}
 		} catch (err) {
 			this.logger.error(`Error handling webview message "${message.type}"`, err);
-			await this.postError('Could not complete that action. See Syncode output logs for details.');
+			const msg =
+				err instanceof ApiError || err instanceof Error
+					? err.message
+					: 'Could not complete that action.';
+			await this.postError(msg);
 		}
 	}
 

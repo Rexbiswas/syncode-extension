@@ -64,23 +64,56 @@
         "command": "syncode.openSettings",
         "title": "Syncode: Open Settings",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "syncode.login",
+        "title": "Syncode: Sign In",
+        "icon": "$(account)"
+      },
+      {
+        "command": "syncode.register",
+        "title": "Syncode: Register Account",
+        "icon": "$(person-add)"
+      },
+      {
+        "command": "syncode.logout",
+        "title": "Syncode: Sign Out",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "syncode.createInvitation",
+        "title": "Syncode: Create Invitation",
+        "icon": "$(mail)"
+      },
+      {
+        "command": "syncode.deleteRoom",
+        "title": "Syncode: Delete Room",
+        "icon": "$(trash)"
       }
     ],
     "configuration": {
       "title": "Syncode",
       "properties": {
+        "syncode.apiBaseUrl": {
+          "type": "string",
+          "default": "http://localhost:4000",
+          "description": "Base URL of the Syncode backend API server (use HTTPS in production)."
+        },
         "syncode.displayName": {
           "type": "string",
           "default": "",
-          "description": "Display name shown for the local developer in Syncode rooms. Uses your system username if left empty."
+          "description": "Fallback display name when not signed in."
         },
         "syncode.defaultRoomVisibility": {
           "type": "string",
           "enum": [
+            "PUBLIC",
+            "PRIVATE",
+            "INVITE_ONLY",
             "private",
             "invite-only"
           ],
-          "default": "invite-only",
+          "default": "INVITE_ONLY",
           "description": "Default visibility preference for newly created Syncode rooms."
         },
         "syncode.confirmOnLeave": {

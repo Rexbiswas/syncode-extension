@@ -1,9 +1,10 @@
 import * as os from 'os';
 import * as vscode from 'vscode';
 
-export type RoomVisibility = 'private' | 'invite-only';
+export type RoomVisibility = 'PUBLIC' | 'PRIVATE' | 'INVITE_ONLY';
 
 export interface SyncodeSettings {
+	apiBaseUrl: string;
 	displayName: string;
 	defaultRoomVisibility: RoomVisibility;
 	confirmOnLeave: boolean;
@@ -32,11 +33,13 @@ export class SettingsService implements vscode.Disposable {
 	public getSettings(): SyncodeSettings {
 		const config = vscode.workspace.getConfiguration(SettingsService.section);
 		const configuredName = config.get<string>('displayName', '').trim();
-		const visibility = config.get<RoomVisibility>('defaultRoomVisibility', 'invite-only');
+		const rawVisibility = config.get<string>('defaultRoomVisibility', 'INVITE_ONLY');
+		const rawUrl = config.get<string>('apiBaseUrl', 'http://localhost:4000').trim();
 
 		return {
+			apiBaseUrl: rawUrl.replace(/\/+$/, '') || 'http://localhost:4000',
 			displayName: configuredName || this.getFallbackUsername(),
-			defaultRoomVisibility: visibility === 'private' ? 'private' : 'invite-only',
+			defaultRoomVisibility: this.normalizeVisibility(rawVisibility),
 			confirmOnLeave: config.get<boolean>('confirmOnLeave', true),
 			showStatusBarItem: config.get<boolean>('showStatusBarItem', true),
 			autoOpenSidebar: config.get<boolean>('autoOpenSidebar', true),
@@ -50,6 +53,17 @@ export class SettingsService implements vscode.Disposable {
 	public dispose(): void {
 		this.configListener.dispose();
 		this.onDidChangeEmitter.dispose();
+	}
+
+	private normalizeVisibility(raw: string): RoomVisibility {
+		const upper = raw.toUpperCase();
+		if (upper === 'PUBLIC') {
+			return 'PUBLIC';
+		}
+		if (upper === 'PRIVATE') {
+			return 'PRIVATE';
+		}
+		return 'INVITE_ONLY';
 	}
 
 	private getFallbackUsername(): string {

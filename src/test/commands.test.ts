@@ -32,39 +32,52 @@ suite('Validators and Commands Test Suite', () => {
 		assert.strictEqual(getInitials('   '), 'U');
 	});
 
-	test('parseWebviewMessage accepts valid messages and rejects malformed ones', () => {
+	test('parseWebviewMessage accepts valid Phase 2 messages and rejects malformed ones', () => {
 		assert.deepStrictEqual(parseWebviewMessage({ type: 'ready' }), { type: 'ready' });
 		assert.deepStrictEqual(
-			parseWebviewMessage({ type: 'copyRoomId', payload: { roomId: 'SYNC-1234-5678' } }),
-			{ type: 'copyRoomId', payload: { roomId: 'SYNC-1234-5678' } }
+			parseWebviewMessage({
+				type: 'login',
+				payload: { identifier: 'alice_dev', password: 'Secret123' },
+			}),
+			{
+				type: 'login',
+				payload: { identifier: 'alice_dev', password: 'Secret123' },
+			}
+		);
+		assert.deepStrictEqual(
+			parseWebviewMessage({
+				type: 'updateMemberRole',
+				payload: { userId: 'u1', role: 'VIEWER' },
+			}),
+			{
+				type: 'updateMemberRole',
+				payload: { userId: 'u1', role: 'VIEWER' },
+			}
+		);
+		assert.deepStrictEqual(
+			parseWebviewMessage({ type: 'copyRoomCode', payload: { roomCode: 'SYNC-1234-5678' } }),
+			{ type: 'copyRoomCode', payload: { roomCode: 'SYNC-1234-5678' } }
 		);
 		assert.strictEqual(parseWebviewMessage(null), undefined);
 		assert.strictEqual(parseWebviewMessage({ type: 'unknownAction' }), undefined);
-		assert.strictEqual(parseWebviewMessage({ type: 'joinRecentRoom', payload: {} }), undefined);
+		assert.strictEqual(
+			parseWebviewMessage({
+				type: 'updateMemberRole',
+				payload: { userId: 'u1', role: 'OWNER' },
+			}),
+			undefined
+		);
 	});
 
-	test('Commands handle missing active room and prefilled join flow without throwing', async () => {
+	test('Commands handle missing active room gracefully without throwing', async () => {
 		const extension = vscode.extensions.all.find(
 			(ext) => ext.packageJSON?.name === 'syncode'
 		);
 		assert.ok(extension);
-		const api = await extension.activate();
+		await extension.activate();
 
-		// Ensure clean state before test
-		await api.roomStateService.leaveRoom();
-
-		// Should handle missing active room gracefully
 		await vscode.commands.executeCommand('syncode.showRoomInfo');
 		await vscode.commands.executeCommand('syncode.leaveRoom');
-		assert.strictEqual(api.roomStateService.getActiveRoom(), undefined);
-
-		// Join mock room with prefilled ID
-		await vscode.commands.executeCommand('syncode.joinRoom', 'SYNC-TEST-9999');
-		const active = api.roomStateService.getActiveRoom();
-		assert.ok(active, 'Active room should be set after joining mock room');
-		assert.strictEqual(active?.id, 'SYNC-TEST-9999');
-
-		// Clean up
-		await api.roomStateService.leaveRoom();
+		await vscode.commands.executeCommand('syncode.deleteRoom');
 	});
 });
