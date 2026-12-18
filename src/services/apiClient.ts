@@ -14,6 +14,13 @@ export class ApiError extends Error {
 	}
 }
 
+export interface HealthCheckResult {
+	backendReachable: boolean;
+	databaseConnected: boolean;
+	status: 'ok' | 'degraded' | 'unreachable';
+	message?: string;
+}
+
 interface BackendErrorShape {
 	error?: {
 		code?: string;
@@ -35,6 +42,46 @@ export class ApiClient {
 
 	public setUnauthorizedHandler(handler: () => Promise<void>): void {
 		this.onUnauthorizedCallback = handler;
+	}
+
+	public async checkHealth(timeoutMs = 5000): Promise<HealthCheckResult> {
+		const baseUrl = this.settingsService.getSettings().apiBaseUrl;
+		try {
+			const response = await fetch(`${baseUrl}/health`, {
+				method: 'GET',
+				headers: { Accept: 'application/json' },
+				signal: AbortSignal.timeout(timeoutMs),
+			});
+
+			let data: { status?: string; database?: string } | undefined;
+			try {
+				data = (await response.json()) as { status?: string; database?: string };
+			} catch {
+				data = undefined;
+			}
+
+			if (response.ok && data?.database === 'connected') {
+				return {
+					backendReachable: true,
+					databaseConnected: true,
+					status: 'ok',
+				};
+			}
+
+			return {
+				backendReachable: true,
+				databaseConnected: false,
+				status: 'degraded',
+				message: 'Backend is reachable, but PostgreSQL database is unavailable.',
+			};
+		} catch {
+			return {
+				backendReachable: false,
+				databaseConnected: false,
+				status: 'unreachable',
+				message: `Cannot reach Syncode backend at ${baseUrl}.`,
+			};
+		}
 	}
 
 	public async request<T>(

@@ -47,3 +47,36 @@ export class TooManyRequestsError extends AppError {
     super(429, code, message);
   }
 }
+
+export class ServiceUnavailableError extends AppError {
+  constructor(
+    message = 'Database service is temporarily unavailable.',
+    code = 'DATABASE_UNAVAILABLE'
+  ) {
+    super(503, code, message);
+  }
+}
+
+const DB_CONNECTION_ERROR_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'ECONNREFUSED']);
+
+export function isDatabaseConnectionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  const candidate = err as { name?: unknown; code?: unknown; message?: unknown };
+  if (candidate.name === 'PrismaClientInitializationError') {
+    return true;
+  }
+  if (typeof candidate.code === 'string' && DB_CONNECTION_ERROR_CODES.has(candidate.code)) {
+    return true;
+  }
+  if (
+    typeof candidate.message === 'string' &&
+    (candidate.message.includes("Can't reach database server") ||
+      candidate.message.includes('Connection refused') ||
+      candidate.message.includes('ECONNREFUSED'))
+  ) {
+    return true;
+  }
+  return false;
+}

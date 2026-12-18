@@ -1,14 +1,27 @@
 import { Router } from 'express';
-import { prisma } from '../config/prisma.js';
+import { checkDatabaseConnection } from '../config/prisma.js';
 
 export const healthRouter = Router();
 
 healthRouter.get('/', async (_req, res) => {
-  await prisma.$queryRaw`SELECT 1`;
+  const dbConnected = await checkDatabaseConnection();
+
+  if (!dbConnected) {
+    res.status(503).json({
+      status: 'degraded',
+      api: 'online',
+      database: 'unavailable',
+      service: 'syncode-server',
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+
   res.status(200).json({
     status: 'ok',
-    service: 'syncode-server',
+    api: 'online',
     database: 'connected',
+    service: 'syncode-server',
     timestamp: new Date().toISOString(),
   });
 });

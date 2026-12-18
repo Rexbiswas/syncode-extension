@@ -198,4 +198,75 @@ suite('Phase 2 RoomStateService & Auth Integration Suite', () => {
 		settings.dispose();
 		logger.dispose();
 	});
+
+	test('Connection status accurately reflects health checks and 503/network failures', async () => {
+		const context = createMockContext();
+		const settings = new SettingsService();
+		const logger = new SyncodeLogger('Syncode Test');
+		const sessionStorage = new SessionStorageService(context.secrets);
+
+		let healthMode: 'ok' | 'degraded' | 'unreachable' = 'unreachable';
+		const fakeApiClient = {
+			setUnauthorizedHandler: () => undefined,
+			checkHealth: async () => {
+				if (healthMode === 'unreachable') {
+					return {
+						backendReachable: false,
+						databaseConnected: false,
+						status: 'unreachable' as const,
+						message: 'Cannot reach Syncode backend.',
+					};
+				}
+				if (healthMode === 'degraded') {
+					return {
+						backendReachable: true,
+						databaseConnected: false,
+						status: 'degraded' as const,
+						message: 'Database unavailable.',
+					};
+				}
+				return {
+					backendReachable: true,
+					databaseConnected: true,
+					status: 'ok' as const,
+				};
+			},
+			request: async () => {
+				throw new Error('Unexpected');
+			},
+		} as unknown as ApiClient;
+
+		const authService = new AuthService(fakeApiClient, sessionStorage, logger);
+		const roomService = new RoomService(fakeApiClient);
+		const invitationService = new InvitationService(fakeApiClient);
+		const state = new RoomStateService(
+			context,
+			authService,
+			roomService,
+			invitationService,
+			settings,
+			logger,
+			fakeApiClient
+		);
+
+		await state.initialize();
+		assert.strictEqual(state.getSnapshot().connectionStatus, 'backend-unreachable');
+		assert.strictEqual(state.getSnapshot().backendReachable, false);
+
+		healthMode = 'degraded';
+		await state.retryConnection();
+		assert.strictEqual(state.getSnapshot().connectionStatus, 'database-unavailable');
+		assert.strictEqual(state.getSnapshot().backendReachable, true);
+		assert.strictEqual(state.getSnapshot().databaseConnected, false);
+
+		healthMode = 'ok';
+		await state.retryConnection();
+		assert.strictEqual(state.getSnapshot().connectionStatus, 'operational');
+		assert.ok(state.getSnapshot().lastHealthCheckAt);
+
+		state.dispose();
+		authService.dispose();
+		settings.dispose();
+		logger.dispose();
+	});
 });

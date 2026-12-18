@@ -23,6 +23,8 @@ export type WebviewMessage =
 	| { type: 'openSettings' }
 	| { type: 'refreshRooms' }
 	| { type: 'refreshActiveRoom' }
+	| { type: 'checkHealth' }
+	| { type: 'retryConnection' }
 	| { type: 'openRoom'; payload: { roomId: string } }
 	| { type: 'copyRoomCode'; payload: { roomCode: string } }
 	| { type: 'updateMemberRole'; payload: { userId: string; role: Exclude<RoomRole, 'OWNER'> } }
@@ -54,6 +56,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
 		case 'openSettings':
 		case 'refreshRooms':
 		case 'refreshActiveRoom':
+		case 'checkHealth':
+		case 'retryConnection':
 			return { type: candidate.type };
 
 		case 'login': {
@@ -262,6 +266,12 @@ export class SyncodeViewProvider implements vscode.WebviewViewProvider, vscode.D
 					break;
 				case 'refreshActiveRoom':
 					await this.roomStateService.refreshActiveRoom();
+					break;
+				case 'checkHealth':
+					await this.roomStateService.checkHealth();
+					break;
+				case 'retryConnection':
+					await this.roomStateService.retryConnection();
 					break;
 				case 'openRoom':
 					await this.roomStateService.openRoom(message.payload.roomId);

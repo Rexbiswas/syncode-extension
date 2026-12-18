@@ -4,7 +4,7 @@
   "description": "Real-Time Collaborative Coding for VS Code",
   "version": "0.0.1",
   "engines": {
-    "vscode": "^1.150.0"
+    "vscode": "^1.149.0"
   },
   "categories": [
     "Other"
@@ -140,17 +140,25 @@
     "watch": "tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src",
-    "test": "vscode-test"
+    "test": "vscode-test",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:health": "docker compose ps syncode-postgres",
+    "server:dev": "npm --prefix apps/server run dev",
+    "server:build": "npm --prefix apps/server run build",
+    "server:test": "npm --prefix apps/server test",
+    "prisma:generate": "npm --prefix apps/server run prisma:generate",
+    "prisma:migrate": "npm --prefix apps/server run prisma:migrate:deploy"
   },
   "devDependencies": {
-    "@types/vscode": "^1.150.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
-    "typescript-eslint": "^8.61.1",
+    "@types/vscode": "^1.150.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0",
     "eslint": "^10.5.0",
     "typescript": "^6.0.3",
-    "@vscode/test-cli": "^0.0.15",
-    "@vscode/test-electron": "^3.0.0"
+    "typescript-eslint": "^8.61.1"
   },
   "overrides": {
     "diff": "^8.0.4",

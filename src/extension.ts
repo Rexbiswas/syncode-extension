@@ -45,7 +45,8 @@ export function activate(context: vscode.ExtensionContext): SyncodeExtensionApi 
 		roomService,
 		invitationService,
 		settingsService,
-		logger
+		logger,
+		apiClient
 	);
 	const statusBarService = new StatusBarService(roomStateService, settingsService);
 	const viewProvider = new SyncodeViewProvider(context.extensionUri, roomStateService, logger);

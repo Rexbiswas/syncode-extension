@@ -1,7 +1,11 @@
 import { NextFunction, Request, Response } from 'express';
 import { prisma } from '../config/prisma.js';
 import { hashToken } from '../utils/crypto.js';
-import { UnauthorizedError } from '../utils/errors.js';
+import {
+  isDatabaseConnectionError,
+  ServiceUnavailableError,
+  UnauthorizedError,
+} from '../utils/errors.js';
 
 export const SESSION_COOKIE_NAME = 'syncode_session';
 
@@ -92,6 +96,15 @@ export async function requireAuth(
 
     next();
   } catch (err) {
+    if (isDatabaseConnectionError(err)) {
+      next(
+        new ServiceUnavailableError(
+          'Database service is temporarily unavailable. Please ensure PostgreSQL is running.',
+          'DATABASE_UNAVAILABLE'
+        )
+      );
+      return;
+    }
     next(err);
   }
 }

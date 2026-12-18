@@ -113,22 +113,69 @@ export function getWebviewScript(): string {
 		return { wrap: wrap, input: input };
 	}
 
-	function renderAuthView(snapshot) {
-		const fragment = document.createDocumentFragment();
+	function renderConnectionBanner(snapshot) {
+		const status = snapshot.connectionStatus || 'checking';
+		let bannerClass = 'sc-status-banner';
+		let dotClass = 'sc-status-dot sc-dot-idle';
+		let label = 'Checking backend health...';
 
-		const serverBanner = el(
-			'div',
-			snapshot.backendReachable
-				? 'sc-status-banner sc-status-banner-connected'
-				: 'sc-status-banner sc-status-banner-offline'
-		);
-		const left = el('div', 'sc-brand');
-		left.appendChild(el('span', snapshot.backendReachable ? 'sc-status-dot sc-dot-online' : 'sc-status-dot sc-dot-offline'));
-		left.appendChild(
-			el('span', '', snapshot.backendReachable ? 'Server: ' + snapshot.apiBaseUrl : 'Server Offline: ' + snapshot.apiBaseUrl)
-		);
-		serverBanner.appendChild(left);
-		fragment.appendChild(serverBanner);
+		if (status === 'authenticated') {
+			bannerClass = 'sc-status-banner sc-status-banner-connected';
+			dotClass = 'sc-status-dot sc-dot-online';
+			label = 'Connected & Authenticated';
+		} else if (status === 'operational') {
+			bannerClass = 'sc-status-banner sc-status-banner-connected';
+			dotClass = 'sc-status-dot sc-dot-online';
+			label = 'Backend & Database Operational';
+		} else if (status === 'database-unavailable') {
+			bannerClass = 'sc-status-banner sc-status-banner-offline';
+			dotClass = 'sc-status-dot sc-dot-idle';
+			label = 'Database Unavailable (503)';
+		} else if (status === 'backend-unreachable') {
+			bannerClass = 'sc-status-banner sc-status-banner-offline';
+			dotClass = 'sc-status-dot sc-dot-offline';
+			label = 'Backend Unreachable';
+		} else if (status === 'session-expired') {
+			bannerClass = 'sc-status-banner sc-status-banner-offline';
+			dotClass = 'sc-status-dot sc-dot-idle';
+			label = 'Session Expired — Sign In Again';
+		} else if (status === 'room-api-unavailable') {
+			bannerClass = 'sc-status-banner sc-status-banner-offline';
+			dotClass = 'sc-status-dot sc-dot-idle';
+			label = 'Room API Unavailable';
+		}
+
+		const wrapper = el('div', bannerClass);
+		const left = el('div', 'sc-participant-info');
+		const topRow = el('div', 'sc-brand');
+		topRow.appendChild(el('span', dotClass));
+		topRow.appendChild(el('span', '', label));
+		left.appendChild(topRow);
+
+		const subText = snapshot.lastHealthCheckAt
+			? 'Last check: ' + new Date(snapshot.lastHealthCheckAt).toLocaleTimeString()
+			: snapshot.apiBaseUrl;
+		left.appendChild(el('span', 'sc-participant-sub', subText));
+
+		const actions = el('div', 'sc-actions-row');
+		const isUnhealthy =
+			status === 'backend-unreachable' ||
+			status === 'database-unavailable' ||
+			status === 'room-api-unavailable';
+		const actionBtn = el('button', 'sc-link-btn', isUnhealthy ? 'Retry' : 'Refresh');
+		actionBtn.type = 'button';
+		actionBtn.addEventListener('click', function () {
+			post(isUnhealthy ? 'retryConnection' : 'checkHealth');
+		});
+		actions.appendChild(actionBtn);
+
+		wrapper.appendChild(left);
+		wrapper.appendChild(actions);
+		return wrapper;
+	}
+
+	function renderAuthView() {
+		const fragment = document.createDocumentFragment();
 
 		const card = el('section', 'sc-card');
 		const tabs = el('div', 'sc-tabs');
@@ -282,20 +329,6 @@ export function getWebviewScript(): string {
 		const members = snapshot.members || [];
 		const fragment = document.createDocumentFragment();
 
-		const connBanner = el('div', 'sc-status-banner sc-status-banner-connected');
-		const connLeft = el('div', 'sc-brand');
-		connLeft.appendChild(el('span', 'sc-status-dot sc-dot-online'));
-		connLeft.appendChild(el('span', '', 'Connected to Syncode Backend'));
-		connBanner.appendChild(connLeft);
-
-		const refreshBtn = el('button', 'sc-link-btn', 'Refresh');
-		refreshBtn.type = 'button';
-		refreshBtn.addEventListener('click', function () {
-			post('refreshActiveRoom');
-		});
-		connBanner.appendChild(refreshBtn);
-		fragment.appendChild(connBanner);
-
 		const roomCard = el('section', 'sc-card');
 		const roomTop = el('div', 'sc-section-header');
 		roomTop.appendChild(el('h3', 'sc-section-title', 'Active Room'));
@@ -424,12 +457,15 @@ export function getWebviewScript(): string {
 
 		if (currentState.loading || !currentState.snapshot) {
 			container.appendChild(el('div', 'sc-loading', 'Connecting to Syncode...'));
-		} else if (!currentState.snapshot.user) {
-			container.appendChild(renderAuthView(currentState.snapshot));
-		} else if (currentState.snapshot.activeRoom) {
-			container.appendChild(renderActiveRoom(currentState.snapshot));
 		} else {
-			container.appendChild(renderHome(currentState.snapshot));
+			container.appendChild(renderConnectionBanner(currentState.snapshot));
+			if (!currentState.snapshot.user) {
+				container.appendChild(renderAuthView());
+			} else if (currentState.snapshot.activeRoom) {
+				container.appendChild(renderActiveRoom(currentState.snapshot));
+			} else {
+				container.appendChild(renderHome(currentState.snapshot));
+			}
 		}
 
 		root.appendChild(container);

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env.js';
-import { AppError } from '../utils/errors.js';
+import { AppError, isDatabaseConnectionError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 
 export function notFoundHandler(_req: Request, res: Response): void {
@@ -49,6 +49,19 @@ export function errorHandler(
       });
       return;
     }
+  }
+
+  if (isDatabaseConnectionError(err)) {
+    logger.error('Database connection error', {
+      code: (err as { code?: string }).code ?? 'DB_UNAVAILABLE',
+    });
+    res.status(503).json({
+      error: {
+        code: 'DATABASE_UNAVAILABLE',
+        message: 'Database service is temporarily unavailable. Please try again shortly.',
+      },
+    });
+    return;
   }
 
   logger.error('Unhandled server error', {
