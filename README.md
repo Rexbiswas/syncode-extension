@@ -1,71 +1,100 @@
-# syncode README
+<div align="center">
+  <img src="media/syncode-logo.svg" alt="Syncode Logo" width="84" height="84" />
+  <h1>Syncode</h1>
+  <p><strong>Real-Time Collaborative Coding for VS Code</strong></p>
+</div>
 
-This is the README for your extension "syncode". After writing up a brief description, we recommend including the following sections.
+Syncode is a VS Code extension for collaborative coding inspired by VS Code Live Share.
 
-## Features
-
-Describe specific features of your extension including screenshots of your extension in action. Image paths are relative to this README file.
-
-For example if there is an image subfolder under your extension project workspace:
-
-\!\[feature X\]\(images/feature-x.png\)
-
-> Tip: Many popular extensions utilize animations. This is an excellent way to show off your extension! We recommend short, focused animations that are easy to follow.
-
-## Requirements
-
-If you have any requirements or dependencies, add a section describing those and how to install and configure them.
-
-## Extension Settings
-
-Include if your extension adds any VS Code settings through the `contributes.configuration` extension point.
-
-For example:
-
-This extension contributes the following settings:
-
-* `myExtension.enable`: Enable/disable this extension.
-* `myExtension.thing`: Set to `blah` to do something.
-
-## Known Issues
-
-Calling out known issues can help limit users opening duplicate issues against your extension.
-
-## Release Notes
-
-Users appreciate release notes as you update your extension.
-
-### 1.0.0
-
-Initial release of ...
-
-### 1.0.1
-
-Fixed issue #.
-
-### 1.1.0
-
-Added features X, Y, and Z.
+> **Current Status — Phase 1 (Extension Foundation & UI):**
+> This repository currently implements the extension foundation, Activity Bar sidebar UI, commands, local state persistence, and test suite. Room creation, room joining, and remote participants use **local mock preview state** (`workspaceState` / `globalState`). Real authentication, backend APIs, WebSockets, and live CRDT/Yjs document synchronization are intentionally deferred to Phase 2.
 
 ---
 
-## Following extension guidelines
+## Features (Phase 1)
 
-Ensure that you've read through the extensions guidelines and follow the best practices for creating your extension.
+- **Activity Bar & Branded Sidebar (`WebviewView`)**: Custom Syncode Activity Bar icon and dark-themed sidebar with a nonce-restricted Content Security Policy and no external CDNs.
+- **Home & Recent Rooms**: Welcome dashboard with **Create Room** and **Join Room** actions, plus a persisted **Recent Rooms** list with empty-state handling.
+- **Active Room View**: Displays room name, copyable mock Room ID (`SYNC-XXXX-XXXX`), connection preview banner, role badge, and **Leave Room** action.
+- **Participants Panel**: Distinguishes the local developer (`You`) from static mock preview collaborators (`Mock`) with initials avatars, presence indicators, and roles.
+- **Shared Workspace Preview**: Lists the currently open `vscode.workspace.workspaceFolders` in the active room view.
+- **Status Bar & Logging**: Live status bar item (`Syncode: Idle` / `Syncode: <Room> (Mock)`) and structured `Syncode` `OutputChannel` logging.
 
-* [Extension Guidelines](https://code.visualstudio.com/api/references/extension-guidelines)
+---
 
-## Working with Markdown
+## Commands
 
-You can author your README using Visual Studio Code. Here are some useful editor keyboard shortcuts:
+All commands are available from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`):
 
-* Split the editor (`Cmd+\` on macOS or `Ctrl+\` on Windows and Linux).
-* Toggle preview (`Shift+Cmd+V` on macOS or `Shift+Ctrl+V` on Windows and Linux).
-* Press `Ctrl+Space` (Windows, Linux, macOS) to see a list of Markdown snippets.
+| Command ID | Title | Description |
+| --- | --- | --- |
+| `syncode.openSidebar` | `Syncode: Open Sidebar` | Focuses the Syncode view in the Activity Bar. |
+| `syncode.createRoom` | `Syncode: Create Room` | Prompts for room name & optional description and creates a local mock room. |
+| `syncode.joinRoom` | `Syncode: Join Room` | Validates a room ID / invitation code and opens a local mock room preview. |
+| `syncode.leaveRoom` | `Syncode: Leave Room` | Exits the active mock room (with confirmation if enabled). |
+| `syncode.showRoomInfo` | `Syncode: Show Room Information` | Displays room name, ID, owner, status, role, and participant counts. |
+| `syncode.openSettings` | `Syncode: Open Settings` | Opens VS Code settings filtered to `syncode.*`. |
+| `syncode.helloWorld` | `Hello World` | Starter template command preserved from initialization. |
 
-## For more information
+---
 
-* [Visual Studio Code's Markdown Support](http://code.visualstudio.com/docs/languages/markdown)
-* [Markdown Syntax Reference](https://help.github.com/articles/markdown-basics/)
+## Extension Settings
 
-**Enjoy!**
+This extension contributes the following settings under `syncode`:
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `syncode.displayName` | `string` | `""` | Display name for the local developer (falls back to OS username if empty). |
+| `syncode.defaultRoomVisibility` | `"private" \| "invite-only"` | `"invite-only"` | Default visibility preference for newly created rooms. |
+| `syncode.confirmOnLeave` | `boolean` | `true` | Prompt for confirmation before leaving a room with local preview state. |
+| `syncode.showStatusBarItem` | `boolean` | `true` | Show the Syncode status indicator in the VS Code status bar. |
+| `syncode.autoOpenSidebar` | `boolean` | `true` | Automatically open the Syncode sidebar after creating or joining a room. |
+
+---
+
+## Project Structure
+
+```text
+media/
+  syncode-activitybar.svg       # Activity Bar monochrome icon
+  syncode-logo.svg              # Sidebar header logo
+src/
+  extension.ts                  # Extension activation, lifecycle, command & view registration
+  commands/                     # Command Palette & sidebar action handlers
+  models/                       # TypeScript interfaces for MockRoom and Participant
+  providers/                    # SyncodeViewProvider (WebviewView + message validation)
+  services/                     # RoomStateService, SettingsService, StatusBarService
+  ui/webview/                   # HTML shell, CSS styles, and client-side webview script
+  utils/                        # OutputChannel logger and room/input validators
+  test/                         # Mocha + @vscode/test-electron integration & unit tests
+```
+
+---
+
+## Requirements
+
+- **VS Code**: `^1.150.0`
+- **Node.js** & **npm**
+
+---
+
+## Development & Testing
+
+```bash
+# Install dependencies
+npm install
+
+# Compile TypeScript to out/
+npm run compile
+
+# Run ESLint
+npm run lint
+
+# Run VS Code extension test suite (Mocha + @vscode/test-electron)
+npm test
+
+# Watch mode for active development
+npm run watch
+```
+
+To debug interactively, open the project in VS Code and press **`F5`** to launch the **Extension Development Host** (`.vscode/launch.json`).
