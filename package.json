@@ -1,0 +1,126 @@
+{
+  "name": "syncode",
+  "displayName": "Syncode",
+  "description": "Real-Time Collaborative Coding for VS Code",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.150.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "syncode",
+          "title": "Syncode",
+          "icon": "media/syncode-activitybar.svg"
+        }
+      ]
+    },
+    "views": {
+      "syncode": [
+        {
+          "type": "webview",
+          "id": "syncode.sidebarView",
+          "name": "Syncode"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "syncode.helloWorld",
+        "title": "Hello World"
+      },
+      {
+        "command": "syncode.openSidebar",
+        "title": "Syncode: Open Sidebar",
+        "icon": "$(layout-sidebar-left)"
+      },
+      {
+        "command": "syncode.createRoom",
+        "title": "Syncode: Create Room",
+        "icon": "$(add)"
+      },
+      {
+        "command": "syncode.joinRoom",
+        "title": "Syncode: Join Room",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "syncode.leaveRoom",
+        "title": "Syncode: Leave Room",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "syncode.showRoomInfo",
+        "title": "Syncode: Show Room Information",
+        "icon": "$(info)"
+      },
+      {
+        "command": "syncode.openSettings",
+        "title": "Syncode: Open Settings",
+        "icon": "$(settings-gear)"
+      }
+    ],
+    "configuration": {
+      "title": "Syncode",
+      "properties": {
+        "syncode.displayName": {
+          "type": "string",
+          "default": "",
+          "description": "Display name shown for the local developer in Syncode rooms. Uses your system username if left empty."
+        },
+        "syncode.defaultRoomVisibility": {
+          "type": "string",
+          "enum": [
+            "private",
+            "invite-only"
+          ],
+          "default": "invite-only",
+          "description": "Default visibility preference for newly created Syncode rooms."
+        },
+        "syncode.confirmOnLeave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Prompt for confirmation before leaving an active room with local preview state."
+        },
+        "syncode.showStatusBarItem": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Syncode status indicator in the VS Code status bar."
+        },
+        "syncode.autoOpenSidebar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically open the Syncode sidebar after creating or joining a room."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.150.0",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "24.x",
+    "typescript-eslint": "^8.61.1",
+    "eslint": "^10.5.0",
+    "typescript": "^6.0.3",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0"
+  },
+  "overrides": {
+    "diff": "^8.0.4",
+    "serialize-javascript": "^7.0.6"
+  }
+}

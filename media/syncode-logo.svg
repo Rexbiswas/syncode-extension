@@ -1,0 +1,13 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="#111318" stroke="#2B2F3A" stroke-width="3"/>
+  <!-- Left chevron '<' -->
+  <path d="M47 41L25 64" stroke="#B453F9" stroke-width="11" stroke-linecap="round"/>
+  <path d="M25 64L47 87" stroke="#6D5DF6" stroke-width="11" stroke-linecap="round"/>
+  <!-- Center slash '/' -->
+  <path d="M72 34L54 94" stroke="#F8FAFC" stroke-width="11" stroke-linecap="round"/>
+  <!-- Right chevron '>' -->
+  <path d="M81 41L103 64" stroke="#2563EB" stroke-width="11" stroke-linecap="round"/>
+  <path d="M103 64L81 87" stroke="#06B6D4" stroke-width="11" stroke-linecap="round"/>
+  <!-- Top-right live presence dot -->
+  <circle cx="101" cy="31" r="10" fill="#10B981"/>
+</svg>
